@@ -1,23 +1,51 @@
 <script>
+  import { enhance } from '$app/forms';
+
   let { data, form } = $props();
   let { user, workouts, nrOfPages, currentPage } = $derived(data);
   let currentUserEmail = $derived(user?.email || user?.name);
+  let isAdmin = $derived(Boolean(user?.user_roles?.includes('admin')));
+
+  let activeWorkoutToComplete = $state(null);
+  let rpe = $state(5);
+  let painLevel = $state(0);
+  let feedbackComment = $state('');
+
+  function openCompleteModal(workout) {
+    activeWorkoutToComplete = workout;
+    rpe = 5;
+    painLevel = 0;
+    feedbackComment = '';
+  }
+
+  function closeCompleteModal() {
+    activeWorkoutToComplete = null;
+  }
+
+  let isFeedbackValid = $derived(
+    Number.isInteger(Number(rpe)) &&
+      Number(rpe) >= 1 &&
+      Number(rpe) <= 10 &&
+      Number.isInteger(Number(painLevel)) &&
+      Number(painLevel) >= 0 &&
+      Number(painLevel) <= 10
+  );
 </script>
 
-{#if user?.user_roles?.includes('admin')}
+{#if form?.success}
+  <div class="alert alert-success" role="alert">
+    Aktion erfolgreich ausgeführt!
+  </div>
+{:else if form?.message}
+  <div class="alert alert-danger" role="alert">
+    {form.message}
+  </div>
+{/if}
+
+{#if isAdmin}
   <div class="row">
     <div class="col-md-6 mb-4">
-      <h2>Create Workout</h2>
-
-      {#if form?.success}
-        <div class="alert alert-success" role="alert">
-          Aktion erfolgreich ausgeführt!
-        </div>
-      {:else if form?.message}
-        <div class="alert alert-danger" role="alert">
-          {form.message}
-        </div>
-      {/if}
+      <h2>Create Workout (Admin)</h2>
 
       <form method="POST" action="?/createWorkout">
         <div class="mb-3">
@@ -60,6 +88,79 @@
   </div>
 
   <hr />
+{:else if user}
+  <div class="row">
+    <div class="col-md-6 mb-4">
+      <h2>Create My Workout</h2>
+
+      <form method="POST" action="?/createMyWorkout">
+        <div class="mb-3">
+          <label for="myTitle" class="form-label">Titel</label>
+          <input
+            type="text"
+            class="form-control"
+            id="myTitle"
+            name="title"
+            placeholder="z. B. Lockere Ausdauerfahrt"
+            required
+          />
+        </div>
+
+        <div class="mb-3">
+          <label for="myDescription" class="form-label">Beschreibung</label>
+          <input
+            type="text"
+            class="form-control"
+            id="myDescription"
+            name="description"
+            placeholder="z. B. GA1 Grundlagenausdauer"
+          />
+        </div>
+
+        <div class="mb-3">
+          <label for="mySportType" class="form-label">Sportart</label>
+          <select class="form-select" id="mySportType" name="sportType" required>
+            <option value="RUN">RUN</option>
+            <option value="BIKE">BIKE</option>
+            <option value="SWIM">SWIM</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <div class="col-md-6 mb-3">
+            <label for="myDurationMinutes" class="form-label">Dauer (Minuten)</label>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              class="form-control"
+              id="myDurationMinutes"
+              name="durationMinutes"
+              placeholder="60"
+              required
+            />
+          </div>
+
+          <div class="col-md-6 mb-3">
+            <label for="myDistanceKm" class="form-label">Distanz (km)</label>
+            <input
+              type="number"
+              min="0"
+              step="0.1"
+              class="form-control"
+              id="myDistanceKm"
+              name="distanceKm"
+              placeholder="25.0"
+            />
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary">Save My Workout</button>
+      </form>
+    </div>
+  </div>
+
+  <hr />
 {/if}
 
 <div class="row">
@@ -70,11 +171,11 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Athlete ID</th>
-          <th>Sportart</th>
-          <th>Distanz (km)</th>
+          <th>Titel / Sportart</th>
+          <th>Distanz &amp; Dauer</th>
           <th>Assigned To</th>
           <th>Status</th>
+          <th>Feedback</th>
           <th>Actions</th>
         </tr>
       </thead>
@@ -83,9 +184,16 @@
           {#each workouts as workout}
             <tr>
               <td><code>{workout.id}</code></td>
-              <td>{workout.athleteId}</td>
-              <td><span class="badge bg-secondary">{workout.sportType}</span></td>
-              <td>{workout.distanceKm} km</td>
+              <td>
+                <strong>{workout.title || workout.sportType}</strong><br />
+                <span class="badge bg-secondary">{workout.sportType}</span>
+              </td>
+              <td>
+                {workout.distanceKm ?? 0} km
+                {#if workout.durationMinutes}
+                  <br /><small class="text-muted">{workout.durationMinutes} min</small>
+                {/if}
+              </td>
               <td>{workout.assignedTo || '-'}</td>
               <td>
                 {#if workout.workoutState === 'COMPLETED'}
@@ -97,6 +205,16 @@
                 {/if}
               </td>
               <td>
+                {#if workout.rpe != null || workout.painLevel != null}
+                  <small>
+                    RPE: <strong>{workout.rpe ?? '-'}</strong>/10<br />
+                    Pain: <strong>{workout.painLevel ?? '-'}</strong>/10
+                  </small>
+                {:else}
+                  <span class="text-muted">-</span>
+                {/if}
+              </td>
+              <td>
                 {#if workout.workoutState === 'PLANNED'}
                   <form method="POST" action="?/assignToMe" style="display: inline;">
                     <input type="hidden" name="workoutId" value={workout.id} />
@@ -105,10 +223,13 @@
                 {:else if workout.workoutState === 'ASSIGNED'}
                   <span class="badge bg-info text-dark me-1">Assigned</span>
                   {#if workout.assignedTo === currentUserEmail}
-                    <form method="POST" action="?/completeMyWorkout" style="display: inline;">
-                      <input type="hidden" name="workoutId" value={workout.id} />
-                      <button type="submit" class="btn btn-sm btn-success">Complete Workout</button>
-                    </form>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-success"
+                      onclick={() => openCompleteModal(workout)}
+                    >
+                      Complete Workout
+                    </button>
                   {/if}
                 {:else if workout.workoutState === 'COMPLETED'}
                   <span class="badge bg-success">Done</span>
@@ -137,3 +258,103 @@
     {/if}
   </div>
 </div>
+
+{#if activeWorkoutToComplete}
+  <div
+    class="modal fade show d-block"
+    tabindex="-1"
+    role="dialog"
+    aria-modal="true"
+    style="background-color: rgba(0, 0, 0, 0.5);"
+  >
+    <div class="modal-dialog" role="document">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">
+            Workout abschliessen – {activeWorkoutToComplete.title || activeWorkoutToComplete.sportType}
+          </h5>
+          <button
+            type="button"
+            class="btn-close"
+            aria-label="Close"
+            onclick={closeCompleteModal}
+          ></button>
+        </div>
+
+        <form
+          method="POST"
+          action="?/completeMyWorkout"
+          use:enhance={() => {
+            return async ({ update }) => {
+              await update();
+              activeWorkoutToComplete = null;
+            };
+          }}
+        >
+          <div class="modal-body">
+            <input type="hidden" name="workoutId" value={activeWorkoutToComplete.id} />
+
+            <div class="mb-3">
+              <label for="rpeInput" class="form-label">RPE (Pflichtfeld, 1–10)</label>
+              <input
+                type="number"
+                id="rpeInput"
+                name="rpe"
+                class="form-control"
+                min="1"
+                max="10"
+                step="1"
+                bind:value={rpe}
+                required
+              />
+              <div class="form-text">1 = sehr leicht, 10 = maximale Belastung</div>
+            </div>
+
+            <div class="mb-3">
+              <label for="painLevelInput" class="form-label">Pain Level (Pflichtfeld, 0–10)</label>
+              <input
+                type="number"
+                id="painLevelInput"
+                name="painLevel"
+                class="form-control"
+                min="0"
+                max="10"
+                step="1"
+                bind:value={painLevel}
+                required
+              />
+              <div class="form-text">0 = keine Schmerzen, 10 = starke Schmerzen</div>
+            </div>
+
+            <div class="mb-3">
+              <label for="feedbackCommentInput" class="form-label">Feedback-Kommentar (optional)</label>
+              <textarea
+                id="feedbackCommentInput"
+                name="feedbackComment"
+                class="form-control"
+                rows="3"
+                placeholder="Wie hat sich das Training angefühlt?"
+                bind:value={feedbackComment}
+              ></textarea>
+            </div>
+
+            {#if !isFeedbackValid}
+              <div class="alert alert-warning py-2" role="alert">
+                Bitte gib gültige Ganzzahlen für RPE (1–10) und Pain Level (0–10) ein.
+              </div>
+            {/if}
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick={closeCompleteModal}>
+              Abbrechen
+            </button>
+            <button type="submit" class="btn btn-success" disabled={!isFeedbackValid}>
+              Abschliessen &amp; Feedback senden
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+{/if}
