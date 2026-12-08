@@ -1,9 +1,9 @@
 <script>
   let { data, form } = $props();
-  let { user, athletes, nrOfPages, currentPage } = $derived(data);
+  let { user, athletes, nrOfPages, currentPage, isCoach } = $derived(data);
 </script>
 
-{#if user?.user_roles?.includes('admin')}
+{#if isCoach}
   <div class="row">
     <div class="col-md-6 mb-4">
       <h2>Create Athlete</h2>

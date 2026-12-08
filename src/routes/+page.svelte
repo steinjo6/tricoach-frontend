@@ -1,12 +1,21 @@
 <script>
   let { data } = $props();
-  let { isAuthenticated } = data;
+  let { isAuthenticated, user } = $derived(data);
 </script>
 
 {#if isAuthenticated}
-  <h1>Welcome to TriCoach!</h1>
-  <!-- Beispiel für die Verwendung von Bildern im Ordner 'static/images' -->
-  <img src="/images/vite.svg" alt="Vite Logo" />
+  <div class="py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+      <div>
+        <h1 class="h2 mb-1">Welcome to TriCoach{user?.name ? `, ${user.name}` : ''}!</h1>
+        <p class="text-muted mb-0">Übersicht deiner Trainingsdaten, KPIs und Einheiten.</p>
+      </div>
+      <div class="d-flex gap-2">
+        <a href="/dashboard" class="btn btn-primary">Open Dashboard</a>
+        <a href="/workouts" class="btn btn-outline-primary">View Workouts</a>
+      </div>
+    </div>
+  </div>
 {:else}
   <div class="container mt-5">
     <div class="row justify-content-center">

@@ -3,7 +3,7 @@
   import "./styles.css";
 
   let { data, children } = $props();
-  let { user, isAuthenticated } = $derived(data);
+  let { user, isAuthenticated, isCoach } = $derived(data);
 </script>
 
 <svelte:head>
@@ -28,14 +28,19 @@
       <ul class="navbar-nav me-auto mb-2 mb-lg-0">
         {#if isAuthenticated}
           <li class="nav-item">
+            <a class="nav-link" href="/dashboard">Dashboard</a>
+          </li>
+          <li class="nav-item">
             <a class="nav-link" href="/workouts">Workouts</a>
           </li>
           <li class="nav-item">
             <a class="nav-link" href="/chat">AI Chat</a>
           </li>
-          <li class="nav-item">
-            <a class="nav-link" href="/athletes">Athletes</a>
-          </li>
+          {#if isCoach}
+            <li class="nav-item">
+              <a class="nav-link" href="/athletes">Athletes</a>
+            </li>
+          {/if}
           <li class="nav-item">
             <a class="nav-link" href="/account">Account</a>
           </li>

@@ -1,14 +1,13 @@
 import { redirect } from '@sveltejs/kit';
-import axios from 'axios';
 
 export async function handle({ event, resolve }) {
     // Get JWT token and user info from cookies
     const jwt_token = event.cookies.get('jwt_token');
     const userInfoCookie = event.cookies.get('user_info');
-    
+
     // Add the token to the event locals so it's available in load functions
     event.locals.jwt_token = jwt_token;
-    
+
     // Get user info from cookie (always set on login alongside JWT)
     if (userInfoCookie) {
         try {
@@ -21,14 +20,39 @@ export async function handle({ event, resolve }) {
         // No user info cookie means user is not logged in
         event.locals.user = {};
     }
-    
+
     // isAuthenticated: we assume that users are authenticated if the property "user.name" exists
     if (jwt_token && event.locals.user && event.locals.user.name) {
         event.locals.isAuthenticated = true;
     } else {
         event.locals.isAuthenticated = false;
     }
-    
+
+    // Normalize user roles and derive capability flags
+    const rawRoles =
+        event.locals.isAuthenticated && Array.isArray(event.locals.user?.user_roles)
+            ? event.locals.user.user_roles.map((role) => String(role).toLowerCase())
+            : [];
+
+    const isAdmin = rawRoles.includes('admin');
+    const isCoach = rawRoles.includes('coach') || isAdmin;
+    const isAthlete = rawRoles.includes('athlete') || isCoach;
+
+    event.locals.roles = rawRoles;
+    event.locals.isAdmin = isAdmin;
+    event.locals.isCoach = isCoach;
+    event.locals.isAthlete = isAthlete;
+
+    // Optional: protect coach-only routes against direct URL access
+    if (event.url.pathname.startsWith('/athletes')) {
+        if (!event.locals.isAuthenticated) {
+            throw redirect(303, '/login');
+        }
+        if (!event.locals.isCoach) {
+            throw redirect(303, '/dashboard');
+        }
+    }
+
     // Handle preflight requests if needed for API calls
     if (event.request.method === 'OPTIONS') {
         return new Response(null, {
@@ -40,6 +64,6 @@ export async function handle({ event, resolve }) {
             },
         });
     }
-    
+
     return resolve(event);
 }
