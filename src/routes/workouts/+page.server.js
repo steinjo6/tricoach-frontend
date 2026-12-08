@@ -39,13 +39,126 @@ export async function load({ url, fetch, cookies }) {
 }
 
 export const actions = {
-	createWorkout: async ({ request, fetch, cookies }) => {
+	uploadGpx: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, {
+				success: false,
+				message: 'Nicht autorisiert (401). Bitte erneut einloggen.'
+			});
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+
+		const workoutId = formData.get('workoutId')?.toString().trim();
+		const file = formData.get('file');
+		const rpeRaw = formData.get('rpe')?.toString().trim();
+		const painLevelRaw = formData.get('painLevel')?.toString().trim();
+		const feedbackComment = formData.get('feedbackComment')?.toString().trim();
+
+		if (!workoutId) {
+			return fail(400, {
+				success: false,
+				message: 'Workout-ID fehlt für den GPX-Upload.'
+			});
+		}
+
+		if (!file || typeof file === 'string' || file.size === 0) {
+			return fail(400, {
+				success: false,
+				message: 'Bitte eine gültige GPX-Datei auswählen.'
+			});
+		}
+
+		const backendFormData = new FormData();
+		backendFormData.append('file', file, file.name || 'track.gpx');
+
+		if (rpeRaw) {
+			backendFormData.append('rpe', rpeRaw);
+		}
+		if (painLevelRaw) {
+			backendFormData.append('painLevel', painLevelRaw);
+		}
+		if (feedbackComment) {
+			backendFormData.append('feedbackComment', feedbackComment);
+		}
+
+		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
+
+		try {
+			const headers = {
+				Authorization: `Bearer ${token}`
+			};
+
+			const response = await fetch(`${baseUrl}/api/workout/${encodeURIComponent(workoutId)}/gpx`, {
+				method: 'POST',
+				headers,
+				body: backendFormData
+			});
+
+			if (response.ok) {
+				return { success: true };
+			}
+
+			if (response.status === 401) {
+				return fail(401, {
+					success: false,
+					message: 'Nicht autorisiert (401). Bitte erneut einloggen.'
+				});
+			}
+
+			if (response.status === 404) {
+				return fail(404, {
+					success: false,
+					message: 'Workout wurde nicht gefunden (404).'
+				});
+			}
+
+			if (response.status === 400) {
+				return fail(400, {
+					success: false,
+					message: 'Ungültige GPX-Datei oder Parameter (400).'
+				});
+			}
+
+			return fail(response.status, {
+				success: false,
+				message: `GPX-Upload fehlgeschlagen (${response.status}).`
+			});
+		} catch (error) {
+			console.error('[DEBUG] GPX-Upload-Fehler:', error);
+			return fail(500, {
+				success: false,
+				message: 'Backend nicht erreichbar.'
+			});
+		}
+	},
+
+	createWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+		}
+
+		if (!locals.isCoach) {
+			return fail(403, {
+				success: false,
+				message: 'Nur Coaches oder Admins dürfen Workouts für Athletes erstellen.'
+			});
+		}
+
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 
 		const athleteId = formData.get('athleteId')?.toString().trim();
 		const sportType = formData.get('sportType')?.toString();
 		const distanceKm = parseFloat(formData.get('distanceKm')?.toString() || '0');
+
+		if (!athleteId || !sportType || Number.isNaN(distanceKm)) {
+			return fail(400, {
+				success: false,
+				message: 'Bitte Athlete ID, Sportart und eine gültige Distanz angeben.'
+			});
+		}
 
 		const workoutPayload = {
 			athleteId,
@@ -80,7 +193,18 @@ export const actions = {
 		}
 	},
 
-	createMyWorkout: async ({ request, fetch, cookies }) => {
+	createMyWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+		}
+
+		if (!locals.isAthlete && !locals.isCoach) {
+			return fail(403, {
+				success: false,
+				message: 'Keine Berechtigung zum Erstellen eigener Workouts.'
+			});
+		}
+
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 
@@ -129,7 +253,11 @@ export const actions = {
 		}
 	},
 
-	assignToMe: async ({ request, fetch, cookies }) => {
+	assignToMe: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+		}
+
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 		const workoutId = formData.get('workoutId')?.toString();
@@ -157,7 +285,11 @@ export const actions = {
 		}
 	},
 
-	completeMyWorkout: async ({ request, fetch, cookies }) => {
+	completeMyWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+		}
+
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 

@@ -2,14 +2,19 @@
   import { enhance } from '$app/forms';
 
   let { data, form } = $props();
-  let { user, workouts, nrOfPages, currentPage } = $derived(data);
+  let { user, workouts, nrOfPages, currentPage, isCoach, isAthlete } = $derived(data);
   let currentUserEmail = $derived(user?.email || user?.name);
-  let isAdmin = $derived(Boolean(user?.user_roles?.includes('admin')));
 
   let activeWorkoutToComplete = $state(null);
   let rpe = $state(5);
   let painLevel = $state(0);
   let feedbackComment = $state('');
+
+  let activeWorkoutForGpx = $state(null);
+  let gpxFile = $state(null);
+  let gpxRpe = $state('');
+  let gpxPainLevel = $state('');
+  let gpxComment = $state('');
 
   function openCompleteModal(workout) {
     activeWorkoutToComplete = workout;
@@ -20,6 +25,23 @@
 
   function closeCompleteModal() {
     activeWorkoutToComplete = null;
+  }
+
+  function openGpxModal(workout) {
+    activeWorkoutForGpx = workout;
+    gpxFile = null;
+    gpxRpe = '';
+    gpxPainLevel = '';
+    gpxComment = '';
+  }
+
+  function closeGpxModal() {
+    activeWorkoutForGpx = null;
+  }
+
+  function handleGpxFileChange(event) {
+    const files = event.currentTarget.files;
+    gpxFile = files && files.length > 0 ? files[0] : null;
   }
 
   let isFeedbackValid = $derived(
@@ -42,10 +64,10 @@
   </div>
 {/if}
 
-{#if isAdmin}
+{#if isCoach}
   <div class="row">
     <div class="col-md-6 mb-4">
-      <h2>Create Workout (Admin)</h2>
+      <h2>Create Workout (Coach)</h2>
 
       <form method="POST" action="?/createWorkout">
         <div class="mb-3">
@@ -88,7 +110,9 @@
   </div>
 
   <hr />
-{:else if user}
+{/if}
+
+{#if isAthlete || user}
   <div class="row">
     <div class="col-md-6 mb-4">
       <h2>Create My Workout</h2>
@@ -215,25 +239,37 @@
                 {/if}
               </td>
               <td>
-                {#if workout.workoutState === 'PLANNED'}
-                  <form method="POST" action="?/assignToMe" style="display: inline;">
-                    <input type="hidden" name="workoutId" value={workout.id} />
-                    <button type="submit" class="btn btn-sm btn-outline-primary">Assign to me</button>
-                  </form>
-                {:else if workout.workoutState === 'ASSIGNED'}
-                  <span class="badge bg-info text-dark me-1">Assigned</span>
-                  {#if workout.assignedTo === currentUserEmail}
+                <div class="d-flex flex-wrap gap-1">
+                  {#if workout.workoutState === 'PLANNED'}
+                    <form method="POST" action="?/assignToMe" style="display: inline;">
+                      <input type="hidden" name="workoutId" value={workout.id} />
+                      <button type="submit" class="btn btn-sm btn-outline-primary">Assign to me</button>
+                    </form>
+                  {:else if workout.workoutState === 'ASSIGNED'}
+                    <span class="badge bg-info text-dark align-self-center">Assigned</span>
+                    {#if workout.assignedTo === currentUserEmail}
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-success"
+                        onclick={() => openCompleteModal(workout)}
+                      >
+                        Complete Workout
+                      </button>
+                    {/if}
+                  {:else if workout.workoutState === 'COMPLETED'}
+                    <span class="badge bg-success align-self-center">Done</span>
+                  {/if}
+
+                  {#if user}
                     <button
                       type="button"
-                      class="btn btn-sm btn-success"
-                      onclick={() => openCompleteModal(workout)}
+                      class="btn btn-sm btn-outline-secondary"
+                      onclick={() => openGpxModal(workout)}
                     >
-                      Complete Workout
+                      GPX Upload
                     </button>
                   {/if}
-                {:else if workout.workoutState === 'COMPLETED'}
-                  <span class="badge bg-success">Done</span>
-                {/if}
+                </div>
               </td>
             </tr>
           {/each}
@@ -351,6 +387,111 @@
             </button>
             <button type="submit" class="btn btn-success" disabled={!isFeedbackValid}>
               Abschliessen &amp; Feedback senden
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if activeWorkoutForGpx}
+  <div
+    class="modal fade show d-block"
+    tabindex="-1"
+    role="dialog"
+    aria-modal="true"
+    style="background-color: rgba(0, 0, 0, 0.5);"
+  >
+    <div class="modal-dialog" role="document">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">
+            GPX hochladen – {activeWorkoutForGpx.title || activeWorkoutForGpx.sportType}
+          </h5>
+          <button
+            type="button"
+            class="btn-close"
+            aria-label="Close"
+            onclick={closeGpxModal}
+          ></button>
+        </div>
+
+        <form
+          method="POST"
+          action="?/uploadGpx"
+          enctype="multipart/form-data"
+          use:enhance={() => {
+            return async ({ update }) => {
+              await update();
+              activeWorkoutForGpx = null;
+            };
+          }}
+        >
+          <div class="modal-body">
+            <input type="hidden" name="workoutId" value={activeWorkoutForGpx.id} />
+
+            <div class="mb-3">
+              <label for="gpxFileInput" class="form-label">GPX-Datei (.gpx, Pflichtfeld)</label>
+              <input
+                type="file"
+                id="gpxFileInput"
+                name="file"
+                accept=".gpx,application/gpx+xml,application/xml,text/xml"
+                class="form-control"
+                onchange={handleGpxFileChange}
+                required
+              />
+            </div>
+
+            <div class="row">
+              <div class="col-md-6 mb-3">
+                <label for="gpxRpeInput" class="form-label">RPE (optional, 1–10)</label>
+                <input
+                  type="number"
+                  id="gpxRpeInput"
+                  name="rpe"
+                  class="form-control"
+                  min="1"
+                  max="10"
+                  step="1"
+                  bind:value={gpxRpe}
+                />
+              </div>
+
+              <div class="col-md-6 mb-3">
+                <label for="gpxPainInput" class="form-label">Pain Level (optional, 0–10)</label>
+                <input
+                  type="number"
+                  id="gpxPainInput"
+                  name="painLevel"
+                  class="form-control"
+                  min="0"
+                  max="10"
+                  step="1"
+                  bind:value={gpxPainLevel}
+                />
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label for="gpxCommentInput" class="form-label">Kommentar (optional)</label>
+              <textarea
+                id="gpxCommentInput"
+                name="feedbackComment"
+                class="form-control"
+                rows="2"
+                bind:value={gpxComment}
+              ></textarea>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick={closeGpxModal}>
+              Abbrechen
+            </button>
+            <button type="submit" class="btn btn-primary" disabled={!gpxFile}>
+              GPX analysieren &amp; speichern
             </button>
           </div>
         </form>
