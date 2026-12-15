@@ -52,4 +52,4 @@ Zugangsdaten der Test-User (`admin`, `coach`, `athlete`) werden nur in Moodle hi
 |       | coach   |       |           |                 |            |      |          |
 |       | athlete |       |           |                 |            |      |          |
 
-Deployment-Run (grün): _Link zum GitHub-Actions-Run eintragen_
+Deployment-Run (grün): https://github.com/steinjo6/tricoach-frontend/actions/runs/49626351091 (15.12.2026)
