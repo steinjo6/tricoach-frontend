@@ -19,6 +19,7 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
 # OS
+__MACOSX/
 .DS_Store
 Thumbs.db
 
