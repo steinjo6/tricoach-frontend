@@ -1,4 +1,7 @@
-import { redirect } from '@sveltejs/kit';
+import { json, redirect } from '@sveltejs/kit';
+
+// '/logout' stays public so stale cookies can always be cleared
+const PUBLIC_ROUTES = ['/', '/login', '/signup', '/logout'];
 
 export async function handle({ event, resolve }) {
     // Get JWT token and user info from cookies
@@ -43,32 +46,24 @@ export async function handle({ event, resolve }) {
     event.locals.isCoach = isCoach;
     event.locals.isAthlete = isAthlete;
 
-    // Protect authenticated and coach-only routes against direct URL access
-    if (event.url.pathname.startsWith('/athletes')) {
-        if (!event.locals.isAuthenticated) {
-            throw redirect(303, '/login');
+    // Global login guard: everything except the public routes requires authentication
+    const { pathname } = event.url;
+    const isPublicRoute = PUBLIC_ROUTES.some((route) => pathname === route || pathname === `${route}/`);
+
+    if (!isPublicRoute && !event.locals.isAuthenticated) {
+        // JSON clients (e.g. chat fetch) get a 401 instead of an HTML redirect
+        if (
+            event.request.method !== 'GET' &&
+            event.request.headers.get('content-type')?.includes('application/json')
+        ) {
+            return json({ message: 'Nicht angemeldet. Bitte erneut einloggen.' }, { status: 401 });
         }
-        if (!event.locals.isCoach) {
-            throw redirect(303, '/dashboard');
-        }
+        throw redirect(303, '/login');
     }
 
-    if (event.url.pathname.startsWith('/races')) {
-        if (!event.locals.isAuthenticated) {
-            throw redirect(303, '/login');
-        }
-    }
-
-    // Handle preflight requests if needed for API calls
-    if (event.request.method === 'OPTIONS') {
-        return new Response(null, {
-            status: 200,
-            headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-                'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-            },
-        });
+    // Coach-only routes
+    if (pathname.startsWith('/athletes') && !event.locals.isCoach) {
+        throw redirect(303, '/dashboard');
     }
 
     return resolve(event);
