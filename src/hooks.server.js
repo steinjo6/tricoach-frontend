@@ -43,13 +43,19 @@ export async function handle({ event, resolve }) {
     event.locals.isCoach = isCoach;
     event.locals.isAthlete = isAthlete;
 
-    // Optional: protect coach-only routes against direct URL access
+    // Protect authenticated and coach-only routes against direct URL access
     if (event.url.pathname.startsWith('/athletes')) {
         if (!event.locals.isAuthenticated) {
             throw redirect(303, '/login');
         }
         if (!event.locals.isCoach) {
             throw redirect(303, '/dashboard');
+        }
+    }
+
+    if (event.url.pathname.startsWith('/races')) {
+        if (!event.locals.isAuthenticated) {
+            throw redirect(303, '/login');
         }
     }
 

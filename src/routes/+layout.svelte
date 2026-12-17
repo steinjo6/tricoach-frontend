@@ -34,6 +34,9 @@
             <a class="nav-link" href="/workouts">Workouts</a>
           </li>
           <li class="nav-item">
+            <a class="nav-link" href="/races">Races</a>
+          </li>
+          <li class="nav-item">
             <a class="nav-link" href="/chat">AI Chat</a>
           </li>
           {#if isCoach}
