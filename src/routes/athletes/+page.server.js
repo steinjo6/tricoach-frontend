@@ -1,16 +1,17 @@
-import { env } from '$env/dynamic/public';
 import { fail } from '@sveltejs/kit';
-
-const DEFAULT_API_BASE_URL =
-	'https://tricoach-backend-steinjo6-e4gad5b5b9e4cfdd.belgiumcentral-01.azurewebsites.net';
+import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
 
 export async function load({ url, fetch, cookies }) {
 	const token = cookies.get('jwt_token');
-	const currentPage = parseInt(url.searchParams.get('pageNumber') || '1');
-	const pageSize = parseInt(url.searchParams.get('pageSize') || '4');
+	const currentPage = Math.max(1, parseInt(url.searchParams.get('pageNumber') || '1', 10) || 1);
+	const pageSize = Math.max(1, parseInt(url.searchParams.get('pageSize') || '4', 10) || 4);
 
-	const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
+	const baseUrl = getApiBaseUrl();
 	const targetUrl = `${baseUrl}/api/athlete?pageSize=${pageSize}&pageNumber=${currentPage}`;
+
+	let athletes = [];
+	let nrOfPages = 0;
+	let loadError = null;
 
 	try {
 		const response = await fetch(targetUrl, {
@@ -21,31 +22,33 @@ export async function load({ url, fetch, cookies }) {
 
 		if (response.ok) {
 			const data = await response.json();
-			return {
-				athletes: data.content || [],
-				nrOfPages: data.totalPages || 0,
-				currentPage: currentPage
-			};
+			athletes = data.content || [];
+			nrOfPages = data.totalPages || 0;
+		} else {
+			loadError = await extractApiErrorMessage(response, 'Athletes konnten nicht geladen werden');
 		}
 	} catch (error) {
 		console.error('[DEBUG] Fetch-Fehler Athletes:', error);
+		loadError = 'Backend nicht erreichbar.';
 	}
 
 	return {
-		athletes: [],
-		nrOfPages: 0,
-		currentPage: 1
+		athletes,
+		nrOfPages,
+		currentPage,
+		loadError
 	};
 }
 
 export const actions = {
-	default: async ({ request, fetch, cookies, locals }) => {
+	createAthlete: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
-			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+			return fail(401, { action: 'createAthlete', success: false, message: 'Nicht eingeloggt.' });
 		}
 
 		if (!locals.isCoach) {
 			return fail(403, {
+				action: 'createAthlete',
 				success: false,
 				message: 'Nur Coaches oder Admins dürfen Athletes anlegen.'
 			});
@@ -54,38 +57,151 @@ export const actions = {
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 
-		const name = formData.get('name')?.toString().trim();
-		const email = formData.get('email')?.toString().trim();
+		const name = formData.get('name')?.toString().trim() || '';
+		const email = formData.get('email')?.toString().trim() || '';
 
 		if (!name || !email) {
 			return fail(400, {
+				action: 'createAthlete',
 				success: false,
 				message: 'Bitte Name und E-Mail angeben.'
 			});
 		}
 
-		const athletePayload = { name, email };
-		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
-
 		try {
-			const response = await fetch(`${baseUrl}/api/athlete`, {
+			const response = await fetch(`${getApiBaseUrl()}/api/athlete`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
 					Authorization: `Bearer ${token}`
 				},
-				body: JSON.stringify(athletePayload)
+				body: JSON.stringify({ name, email })
 			});
 
 			if (response.ok) {
-				return { success: true };
+				return {
+					action: 'createAthlete',
+					success: true,
+					message: 'Athlete erfolgreich erfasst!'
+				};
 			}
 			return fail(response.status, {
+				action: 'createAthlete',
 				success: false,
-				message: `Fehler beim Erstellen (${response.status})`
+				message: await extractApiErrorMessage(response, 'Fehler beim Erstellen')
 			});
 		} catch (error) {
-			return fail(500, { success: false, message: 'Backend nicht erreichbar.' });
+			return fail(500, { action: 'createAthlete', success: false, message: 'Backend nicht erreichbar.' });
+		}
+	},
+
+	updateAthlete: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { action: 'updateAthlete', success: false, message: 'Nicht eingeloggt.' });
+		}
+
+		if (!locals.isCoach) {
+			return fail(403, {
+				action: 'updateAthlete',
+				success: false,
+				message: 'Nur Coaches oder Admins dürfen Athletes bearbeiten.'
+			});
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+
+		const athleteId = formData.get('athleteId')?.toString().trim() || '';
+		const name = formData.get('name')?.toString().trim() || '';
+		const email = formData.get('email')?.toString().trim() || '';
+
+		if (!athleteId || !email) {
+			return fail(400, {
+				action: 'updateAthlete',
+				athleteId,
+				success: false,
+				message: 'Bitte ID und eine gültige E-Mail-Adresse angeben.'
+			});
+		}
+
+		try {
+			const response = await fetch(`${getApiBaseUrl()}/api/athlete/${encodeURIComponent(athleteId)}`, {
+				method: 'PUT',
+				headers: {
+					'Content-Type': 'application/json',
+					Authorization: `Bearer ${token}`
+				},
+				body: JSON.stringify({ name, email })
+			});
+
+			if (response.ok) {
+				return {
+					action: 'updateAthlete',
+					athleteId,
+					success: true,
+					message: 'Athlete erfolgreich aktualisiert!'
+				};
+			}
+			return fail(response.status, {
+				action: 'updateAthlete',
+				athleteId,
+				success: false,
+				message: await extractApiErrorMessage(response, 'Athlete konnte nicht aktualisiert werden')
+			});
+		} catch (error) {
+			return fail(500, { action: 'updateAthlete', athleteId, success: false, message: 'Backend nicht erreichbar.' });
+		}
+	},
+
+	deleteAthlete: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { action: 'deleteAthlete', success: false, message: 'Nicht eingeloggt.' });
+		}
+
+		if (!locals.isCoach) {
+			return fail(403, {
+				action: 'deleteAthlete',
+				success: false,
+				message: 'Nur Coaches oder Admins dürfen Athletes löschen.'
+			});
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+		const athleteId = formData.get('athleteId')?.toString().trim() || '';
+
+		if (!athleteId) {
+			return fail(400, {
+				action: 'deleteAthlete',
+				success: false,
+				message: 'Athlete-ID fehlt.'
+			});
+		}
+
+		try {
+			const response = await fetch(`${getApiBaseUrl()}/api/athlete/${encodeURIComponent(athleteId)}`, {
+				method: 'DELETE',
+				headers: {
+					Authorization: `Bearer ${token}`
+				}
+			});
+
+			if (response.ok) {
+				return {
+					action: 'deleteAthlete',
+					athleteId,
+					success: true,
+					message: 'Athlete gelöscht.'
+				};
+			}
+			return fail(response.status, {
+				action: 'deleteAthlete',
+				athleteId,
+				success: false,
+				message: await extractApiErrorMessage(response, 'Athlete konnte nicht gelöscht werden')
+			});
+		} catch (error) {
+			return fail(500, { action: 'deleteAthlete', athleteId, success: false, message: 'Backend nicht erreichbar.' });
 		}
 	}
 };

@@ -1,40 +1,81 @@
-import { env } from '$env/dynamic/public';
 import { fail } from '@sveltejs/kit';
+import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
 
-const DEFAULT_API_BASE_URL =
-	'https://tricoach-backend-steinjo6-e4gad5b5b9e4cfdd.belgiumcentral-01.azurewebsites.net';
-
-export async function load({ url, fetch, cookies }) {
+export async function load({ url, fetch, cookies, locals }) {
 	const token = cookies.get('jwt_token');
-	const currentPage = parseInt(url.searchParams.get('pageNumber') || '1');
-	const pageSize = parseInt(url.searchParams.get('pageSize') || '4');
+	const currentPage = Math.max(1, parseInt(url.searchParams.get('pageNumber') || '1', 10) || 1);
+	const pageSize = Math.max(1, parseInt(url.searchParams.get('pageSize') || '4', 10) || 4);
 
-	const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
-	const targetUrl = `${baseUrl}/api/workout?pageSize=${pageSize}&pageNumber=${currentPage}`;
+	const baseUrl = getApiBaseUrl();
+	const headers = { Authorization: `Bearer ${token}` };
+
+	let workouts = [];
+	let nrOfPages = 0;
+	let races = [];
+	let athletes = [];
+	let completedByWorkoutId = {};
+	let loadError = null;
 
 	try {
-		const response = await fetch(targetUrl, {
-			headers: {
-				Authorization: `Bearer ${token}`
-			}
+		const workoutReq = fetch(
+			`${baseUrl}/api/workout?pageSize=${pageSize}&pageNumber=${currentPage}`,
+			{ headers }
+		);
+		const racesReq = fetch(`${baseUrl}/api/race?pageNumber=1&pageSize=100`, { headers });
+		const completedReq = fetch(`${baseUrl}/api/completedworkout?pageNumber=1&pageSize=100`, {
+			headers
 		});
+		const athletesReq = locals.isCoach
+			? fetch(`${baseUrl}/api/athlete?pageNumber=1&pageSize=100`, { headers })
+			: Promise.resolve(null);
 
-		if (response.ok) {
-			const data = await response.json();
-			return {
-				workouts: data.content || [],
-				nrOfPages: data.totalPages || 0,
-				currentPage: currentPage
-			};
+		const [workoutRes, racesRes, completedRes, athletesRes] = await Promise.all([
+			workoutReq,
+			racesReq,
+			completedReq,
+			athletesReq
+		]);
+
+		if (workoutRes.ok) {
+			const data = await workoutRes.json();
+			workouts = data.content || [];
+			nrOfPages = data.totalPages || 0;
+		} else {
+			loadError = await extractApiErrorMessage(workoutRes, 'Workouts konnten nicht geladen werden');
+		}
+
+		if (racesRes.ok) {
+			const raceData = await racesRes.json();
+			races = raceData.content || [];
+		}
+
+		if (completedRes.ok) {
+			const completedData = await completedRes.json();
+			const list = completedData.content || [];
+			for (const item of list) {
+				if (item?.workoutId) {
+					completedByWorkoutId[item.workoutId] = item;
+				}
+			}
+		}
+
+		if (athletesRes && athletesRes.ok) {
+			const athleteData = await athletesRes.json();
+			athletes = athleteData.content || [];
 		}
 	} catch (error) {
 		console.error('[DEBUG] Fetch-Fehler:', error);
+		loadError = 'Backend nicht erreichbar.';
 	}
 
 	return {
-		workouts: [],
-		nrOfPages: 0,
-		currentPage: 1
+		workouts,
+		races,
+		athletes,
+		completedByWorkoutId,
+		nrOfPages,
+		currentPage,
+		loadError
 	};
 }
 
@@ -42,6 +83,7 @@ export const actions = {
 	uploadGpx: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
 			return fail(401, {
+				action: 'uploadGpx',
 				success: false,
 				message: 'Nicht autorisiert (401). Bitte erneut einloggen.'
 			});
@@ -58,6 +100,7 @@ export const actions = {
 
 		if (!workoutId) {
 			return fail(400, {
+				action: 'uploadGpx',
 				success: false,
 				message: 'Workout-ID fehlt für den GPX-Upload.'
 			});
@@ -65,6 +108,7 @@ export const actions = {
 
 		if (!file || typeof file === 'string' || file.size === 0) {
 			return fail(400, {
+				action: 'uploadGpx',
 				success: false,
 				message: 'Bitte eine gültige GPX-Datei auswählen.'
 			});
@@ -83,51 +127,33 @@ export const actions = {
 			backendFormData.append('feedbackComment', feedbackComment);
 		}
 
-		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
-
 		try {
-			const headers = {
-				Authorization: `Bearer ${token}`
-			};
-
-			const response = await fetch(`${baseUrl}/api/workout/${encodeURIComponent(workoutId)}/gpx`, {
-				method: 'POST',
-				headers,
-				body: backendFormData
-			});
+			const response = await fetch(
+				`${getApiBaseUrl()}/api/workout/${encodeURIComponent(workoutId)}/gpx`,
+				{
+					method: 'POST',
+					headers: { Authorization: `Bearer ${token}` },
+					body: backendFormData
+				}
+			);
 
 			if (response.ok) {
-				return { success: true };
-			}
-
-			if (response.status === 401) {
-				return fail(401, {
-					success: false,
-					message: 'Nicht autorisiert (401). Bitte erneut einloggen.'
-				});
-			}
-
-			if (response.status === 404) {
-				return fail(404, {
-					success: false,
-					message: 'Workout wurde nicht gefunden (404).'
-				});
-			}
-
-			if (response.status === 400) {
-				return fail(400, {
-					success: false,
-					message: 'Ungültige GPX-Datei oder Parameter (400).'
-				});
+				return {
+					action: 'uploadGpx',
+					success: true,
+					message: 'GPX-Datei analysiert und Einheit gespeichert.'
+				};
 			}
 
 			return fail(response.status, {
+				action: 'uploadGpx',
 				success: false,
-				message: `GPX-Upload fehlgeschlagen (${response.status}).`
+				message: await extractApiErrorMessage(response, 'GPX-Upload fehlgeschlagen')
 			});
 		} catch (error) {
 			console.error('[DEBUG] GPX-Upload-Fehler:', error);
 			return fail(500, {
+				action: 'uploadGpx',
 				success: false,
 				message: 'Backend nicht erreichbar.'
 			});
@@ -136,11 +162,12 @@ export const actions = {
 
 	createWorkout: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
-			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+			return fail(401, { action: 'createWorkout', success: false, message: 'Nicht eingeloggt.' });
 		}
 
 		if (!locals.isCoach) {
 			return fail(403, {
+				action: 'createWorkout',
 				success: false,
 				message: 'Nur Coaches oder Admins dürfen Workouts für Athletes erstellen.'
 			});
@@ -149,30 +176,46 @@ export const actions = {
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 
-		const athleteId = formData.get('athleteId')?.toString().trim();
-		const sportType = formData.get('sportType')?.toString();
-		const distanceKm = parseFloat(formData.get('distanceKm')?.toString() || '0');
+		const athleteId = formData.get('athleteId')?.toString().trim() || '';
+		const title = formData.get('title')?.toString().trim() || '';
+		const description = formData.get('description')?.toString().trim() || '';
+		const sportType = formData.get('sportType')?.toString() || '';
+		const durationMinutes = parseFloat(formData.get('durationMinutes')?.toString() || '');
+		const distanceKm = parseFloat(formData.get('distanceKm')?.toString() || '');
+		const scheduledDate = formData.get('scheduledDate')?.toString().trim() || '';
+		const raceId = formData.get('raceId')?.toString().trim() || null;
 
-		if (!athleteId || !sportType || Number.isNaN(distanceKm)) {
+		if (
+			!athleteId ||
+			!title ||
+			!sportType ||
+			!scheduledDate ||
+			Number.isNaN(durationMinutes) ||
+			durationMinutes <= 0 ||
+			Number.isNaN(distanceKm) ||
+			distanceKm < 0
+		) {
 			return fail(400, {
+				action: 'createWorkout',
 				success: false,
-				message: 'Bitte Athlete ID, Sportart und eine gültige Distanz angeben.'
+				message:
+					'Bitte Athlete, Titel, Sportart, Datum, gültige Dauer (> 0 Min.) und Distanz (>= 0 km) angeben.'
 			});
 		}
 
 		const workoutPayload = {
 			athleteId,
+			title,
+			description,
 			sportType,
+			durationMinutes,
 			distanceKm,
-			title: `${sportType} Training`,
-			description: 'Erfasst via TriCoach Frontend',
-			durationMinutes: 45
+			scheduledDate,
+			raceId: raceId || null
 		};
 
-		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
-
 		try {
-			const response = await fetch(`${baseUrl}/api/workout`, {
+			const response = await fetch(`${getApiBaseUrl()}/api/workout`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
@@ -182,24 +225,30 @@ export const actions = {
 			});
 
 			if (response.ok) {
-				return { success: true };
+				return {
+					action: 'createWorkout',
+					success: true,
+					message: 'Geplante Einheit für Athlet erstellt.'
+				};
 			}
 			return fail(response.status, {
+				action: 'createWorkout',
 				success: false,
-				message: `Fehler beim Erstellen (${response.status})`
+				message: await extractApiErrorMessage(response, 'Fehler beim Erstellen')
 			});
 		} catch (error) {
-			return fail(500, { success: false, message: 'Backend nicht erreichbar.' });
+			return fail(500, { action: 'createWorkout', success: false, message: 'Backend nicht erreichbar.' });
 		}
 	},
 
 	createMyWorkout: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
-			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+			return fail(401, { action: 'createMyWorkout', success: false, message: 'Nicht eingeloggt.' });
 		}
 
 		if (!locals.isAthlete && !locals.isCoach) {
 			return fail(403, {
+				action: 'createMyWorkout',
 				success: false,
 				message: 'Keine Berechtigung zum Erstellen eigener Workouts.'
 			});
@@ -208,16 +257,27 @@ export const actions = {
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 
-		const title = formData.get('title')?.toString().trim();
+		const title = formData.get('title')?.toString().trim() || '';
 		const description = formData.get('description')?.toString().trim() || '';
-		const sportType = formData.get('sportType')?.toString();
+		const sportType = formData.get('sportType')?.toString() || '';
 		const durationMinutes = parseFloat(formData.get('durationMinutes')?.toString() || '');
-		const distanceKm = parseFloat(formData.get('distanceKm')?.toString() || '');
+		const distanceKm = parseFloat(formData.get('distanceKm')?.toString() || '0');
+		const scheduledDate = formData.get('scheduledDate')?.toString().trim() || '';
+		const raceId = formData.get('raceId')?.toString().trim() || null;
 
-		if (!title || !sportType || Number.isNaN(durationMinutes) || durationMinutes <= 0) {
+		if (
+			!title ||
+			!sportType ||
+			!scheduledDate ||
+			Number.isNaN(durationMinutes) ||
+			durationMinutes <= 0 ||
+			Number.isNaN(distanceKm) ||
+			distanceKm < 0
+		) {
 			return fail(400, {
+				action: 'createMyWorkout',
 				success: false,
-				message: 'Bitte Titel, Sportart und eine gültige Dauer (> 0 Minuten) angeben.'
+				message: 'Bitte Titel, Sportart, Datum und eine gültige Dauer (> 0 Min.) angeben.'
 			});
 		}
 
@@ -226,13 +286,13 @@ export const actions = {
 			description,
 			sportType,
 			durationMinutes,
-			distanceKm: Number.isNaN(distanceKm) ? 0 : distanceKm
+			distanceKm,
+			scheduledDate,
+			raceId: raceId || null
 		};
 
-		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
-
 		try {
-			const response = await fetch(`${baseUrl}/api/workout/me`, {
+			const response = await fetch(`${getApiBaseUrl()}/api/workout/me`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
@@ -242,29 +302,153 @@ export const actions = {
 			});
 
 			if (response.ok) {
-				return { success: true };
+				return {
+					action: 'createMyWorkout',
+					success: true,
+					message: 'Eigenes Workout erfolgreich erstellt.'
+				};
 			}
 			return fail(response.status, {
+				action: 'createMyWorkout',
 				success: false,
-				message: `Eigenes Workout konnte nicht erstellt werden (${response.status})`
+				message: await extractApiErrorMessage(response, 'Eigenes Workout konnte nicht erstellt werden')
 			});
 		} catch (error) {
-			return fail(500, { success: false, message: 'Backend nicht erreichbar.' });
+			return fail(500, { action: 'createMyWorkout', success: false, message: 'Backend nicht erreichbar.' });
+		}
+	},
+
+	updateWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { action: 'updateWorkout', success: false, message: 'Nicht eingeloggt.' });
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+
+		const workoutId = formData.get('workoutId')?.toString().trim() || '';
+		const title = formData.get('title')?.toString().trim() || '';
+		const description = formData.get('description')?.toString().trim() || '';
+		const sportType = formData.get('sportType')?.toString() || '';
+		const durationMinutes = parseFloat(formData.get('durationMinutes')?.toString() || '');
+		const distanceKm = parseFloat(formData.get('distanceKm')?.toString() || '0');
+		const scheduledDate = formData.get('scheduledDate')?.toString().trim() || '';
+		const raceId = formData.get('raceId')?.toString().trim() || null;
+
+		if (
+			!workoutId ||
+			!title ||
+			!sportType ||
+			!scheduledDate ||
+			Number.isNaN(durationMinutes) ||
+			durationMinutes <= 0 ||
+			Number.isNaN(distanceKm) ||
+			distanceKm < 0
+		) {
+			return fail(400, {
+				action: 'updateWorkout',
+				workoutId,
+				success: false,
+				message: 'Bitte Titel, Sportart, Datum und gültige Dauer/Distanz angeben.'
+			});
+		}
+
+		const payload = {
+			title,
+			description,
+			sportType,
+			durationMinutes,
+			distanceKm,
+			scheduledDate,
+			raceId: raceId || null
+		};
+
+		try {
+			const response = await fetch(
+				`${getApiBaseUrl()}/api/workout/${encodeURIComponent(workoutId)}`,
+				{
+					method: 'PUT',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`
+					},
+					body: JSON.stringify(payload)
+				}
+			);
+
+			if (response.ok) {
+				return {
+					action: 'updateWorkout',
+					workoutId,
+					success: true,
+					message: 'Geplante Einheit aktualisiert.'
+				};
+			}
+
+			return fail(response.status, {
+				action: 'updateWorkout',
+				workoutId,
+				success: false,
+				message: await extractApiErrorMessage(response, 'Einheit konnte nicht aktualisiert werden')
+			});
+		} catch (error) {
+			return fail(500, { action: 'updateWorkout', workoutId, success: false, message: 'Backend nicht erreichbar.' });
+		}
+	},
+
+	deleteWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, { action: 'deleteWorkout', success: false, message: 'Nicht eingeloggt.' });
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+		const workoutId = formData.get('workoutId')?.toString().trim() || '';
+
+		if (!workoutId) {
+			return fail(400, { action: 'deleteWorkout', success: false, message: 'Workout-ID fehlt.' });
+		}
+
+		try {
+			const response = await fetch(
+				`${getApiBaseUrl()}/api/workout/${encodeURIComponent(workoutId)}`,
+				{
+					method: 'DELETE',
+					headers: { Authorization: `Bearer ${token}` }
+				}
+			);
+
+			if (response.ok) {
+				return {
+					action: 'deleteWorkout',
+					workoutId,
+					success: true,
+					message: 'Geplante Einheit gelöscht.'
+				};
+			}
+
+			return fail(response.status, {
+				action: 'deleteWorkout',
+				workoutId,
+				success: false,
+				message: await extractApiErrorMessage(response, 'Einheit konnte nicht gelöscht werden')
+			});
+		} catch (error) {
+			return fail(500, { action: 'deleteWorkout', workoutId, success: false, message: 'Backend nicht erreichbar.' });
 		}
 	},
 
 	assignToMe: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
-			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+			return fail(401, { action: 'assignToMe', success: false, message: 'Nicht eingeloggt.' });
 		}
 
 		const token = cookies.get('jwt_token');
 		const formData = await request.formData();
 		const workoutId = formData.get('workoutId')?.toString();
-		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
 
 		try {
-			const response = await fetch(`${baseUrl}/api/service/me/assignworkout`, {
+			const response = await fetch(`${getApiBaseUrl()}/api/service/me/assignworkout`, {
 				method: 'PUT',
 				headers: {
 					'Content-Type': 'application/json',
@@ -275,19 +459,20 @@ export const actions = {
 
 			if (!response.ok) {
 				return fail(response.status, {
+					action: 'assignToMe',
 					success: false,
-					message: `Zuweisung fehlgeschlagen (${response.status})`
+					message: await extractApiErrorMessage(response, 'Zuweisung fehlgeschlagen')
 				});
 			}
-			return { success: true };
+			return { action: 'assignToMe', success: true, message: 'Einheit zugewiesen.' };
 		} catch (error) {
-			return fail(500, { success: false, message: 'Backend nicht erreichbar.' });
+			return fail(500, { action: 'assignToMe', success: false, message: 'Backend nicht erreichbar.' });
 		}
 	},
 
 	completeMyWorkout: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
-			return fail(401, { success: false, message: 'Nicht eingeloggt.' });
+			return fail(401, { action: 'completeMyWorkout', success: false, message: 'Nicht eingeloggt.' });
 		}
 
 		const token = cookies.get('jwt_token');
@@ -300,6 +485,7 @@ export const actions = {
 
 		if (!workoutId || !Number.isInteger(rpe) || rpe < 1 || rpe > 10) {
 			return fail(400, {
+				action: 'completeMyWorkout',
 				success: false,
 				message: 'RPE ist ein Pflichtfeld und muss zwischen 1 und 10 liegen.'
 			});
@@ -307,15 +493,14 @@ export const actions = {
 
 		if (!Number.isInteger(painLevel) || painLevel < 0 || painLevel > 10) {
 			return fail(400, {
+				action: 'completeMyWorkout',
 				success: false,
 				message: 'Pain Level ist ein Pflichtfeld und muss zwischen 0 und 10 liegen.'
 			});
 		}
 
-		const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
-
 		try {
-			const response = await fetch(`${baseUrl}/api/service/me/completeworkout`, {
+			const response = await fetch(`${getApiBaseUrl()}/api/service/me/completeworkout`, {
 				method: 'PUT',
 				headers: {
 					'Content-Type': 'application/json',
@@ -331,13 +516,155 @@ export const actions = {
 
 			if (!response.ok) {
 				return fail(response.status, {
+					action: 'completeMyWorkout',
 					success: false,
-					message: `Abschliessen fehlgeschlagen (${response.status})`
+					message: await extractApiErrorMessage(response, 'Abschliessen fehlgeschlagen')
 				});
 			}
-			return { success: true };
+			return {
+				action: 'completeMyWorkout',
+				success: true,
+				message: 'Einheit abgeschlossen und Feedback gespeichert.'
+			};
 		} catch (error) {
-			return fail(500, { success: false, message: 'Backend nicht erreichbar.' });
+			return fail(500, { action: 'completeMyWorkout', success: false, message: 'Backend nicht erreichbar.' });
+		}
+	},
+
+	updateCompletedWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, {
+				action: 'updateCompletedWorkout',
+				success: false,
+				message: 'Nicht eingeloggt.'
+			});
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+
+		const completedId = formData.get('completedId')?.toString().trim() || '';
+		const rpeRaw = formData.get('rpe')?.toString().trim() || '';
+		const painRaw = formData.get('painLevel')?.toString().trim() || '';
+		const mentalRaw = formData.get('mentalScore')?.toString().trim() || '';
+		const feedbackComment = formData.get('feedbackComment')?.toString().trim() || '';
+		const actualDurationRaw = formData.get('actualDurationMinutes')?.toString().trim() || '';
+		const actualDistanceRaw = formData.get('actualDistanceKm')?.toString().trim() || '';
+		const statusRaw = formData.get('status')?.toString().trim() || '';
+
+		if (!completedId) {
+			return fail(400, {
+				action: 'updateCompletedWorkout',
+				success: false,
+				message: 'CompletedWorkout-ID fehlt.'
+			});
+		}
+
+		const payload = {};
+		if (rpeRaw !== '') payload.rpe = Number(rpeRaw);
+		if (painRaw !== '') payload.painLevel = Number(painRaw);
+		if (mentalRaw !== '') payload.mentalScore = Number(mentalRaw);
+		if (feedbackComment !== '') payload.feedbackComment = feedbackComment;
+		if (actualDurationRaw !== '') payload.actualDurationMinutes = Number(actualDurationRaw);
+		if (actualDistanceRaw !== '') payload.actualDistanceKm = Number(actualDistanceRaw);
+		if (locals.isCoach && statusRaw !== '') payload.status = statusRaw;
+
+		try {
+			const response = await fetch(
+				`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(completedId)}`,
+				{
+					method: 'PUT',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`
+					},
+					body: JSON.stringify(payload)
+				}
+			);
+
+			if (response.ok) {
+				return {
+					action: 'updateCompletedWorkout',
+					completedId,
+					success: true,
+					message: 'Durchgeführte Einheit aktualisiert.'
+				};
+			}
+
+			return fail(response.status, {
+				action: 'updateCompletedWorkout',
+				completedId,
+				success: false,
+				message: await extractApiErrorMessage(
+					response,
+					'Durchgeführte Einheit konnte nicht aktualisiert werden'
+				)
+			});
+		} catch (error) {
+			return fail(500, {
+				action: 'updateCompletedWorkout',
+				completedId,
+				success: false,
+				message: 'Backend nicht erreichbar.'
+			});
+		}
+	},
+
+	deleteCompletedWorkout: async ({ request, fetch, cookies, locals }) => {
+		if (!locals.isAuthenticated) {
+			return fail(401, {
+				action: 'deleteCompletedWorkout',
+				success: false,
+				message: 'Nicht eingeloggt.'
+			});
+		}
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+		const completedId = formData.get('completedId')?.toString().trim() || '';
+
+		if (!completedId) {
+			return fail(400, {
+				action: 'deleteCompletedWorkout',
+				success: false,
+				message: 'CompletedWorkout-ID fehlt.'
+			});
+		}
+
+		try {
+			const response = await fetch(
+				`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(completedId)}`,
+				{
+					method: 'DELETE',
+					headers: { Authorization: `Bearer ${token}` }
+				}
+			);
+
+			if (response.ok) {
+				return {
+					action: 'deleteCompletedWorkout',
+					completedId,
+					success: true,
+					message: 'Durchgeführte Einheit gelöscht (geplante Einheit ist wieder offen).'
+				};
+			}
+
+			return fail(response.status, {
+				action: 'deleteCompletedWorkout',
+				completedId,
+				success: false,
+				message: await extractApiErrorMessage(
+					response,
+					'Durchgeführte Einheit konnte nicht gelöscht werden'
+				)
+			});
+		} catch (error) {
+			return fail(500, {
+				action: 'deleteCompletedWorkout',
+				completedId,
+				success: false,
+				message: 'Backend nicht erreichbar.'
+			});
 		}
 	}
 };
