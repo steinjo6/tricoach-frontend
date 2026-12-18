@@ -39,6 +39,7 @@
 				</a>
 			</div>
 
+			<a href="/proposals" class="btn btn-outline-info">KI-Vorschläge</a>
 			<a href="/workouts" class="btn btn-outline-secondary">Zu den Workouts</a>
 		</div>
 	</div>

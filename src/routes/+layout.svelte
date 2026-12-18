@@ -39,6 +39,9 @@
           <li class="nav-item">
             <a class="nav-link" href="/chat">AI Chat</a>
           </li>
+          <li class="nav-item">
+            <a class="nav-link" href="/proposals">Proposals</a>
+          </li>
           {#if isCoach}
             <li class="nav-item">
               <a class="nav-link" href="/athletes">Athletes</a>
