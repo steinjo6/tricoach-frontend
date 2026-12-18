@@ -220,6 +220,16 @@
   <div class="alert alert-warning" role="alert">{loadError}</div>
 {/if}
 
+{#if form?.success && form?.highPain}
+  <div class="alert alert-warning d-flex align-items-center justify-content-between flex-wrap gap-2 shadow-sm mb-3" role="alert">
+    <div>
+      <strong>⚠️ Hoher Schmerzwert erfasst ({form.painLevel ?? '≥ 5'}/10):</strong>
+      Ein KI-Trainingsanpassungsvorschlag wurde möglicherweise generiert. Bitte überprüfe die Trainingsvorschläge oder pausiere bei Bedarf.
+    </div>
+    <a href="/proposals" class="btn btn-warning btn-sm text-dark fw-bold">Zu den KI-Vorschlägen</a>
+  </div>
+{/if}
+
 {#if form?.success && form?.message}
   <div class="alert alert-success" role="alert">
     {form.message}

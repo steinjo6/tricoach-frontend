@@ -138,9 +138,13 @@ export const actions = {
 			);
 
 			if (response.ok) {
+				const numPain = Number(painLevelRaw);
+				const highPain = !Number.isNaN(numPain) && numPain >= 5;
 				return {
 					action: 'uploadGpx',
 					success: true,
+					highPain,
+					painLevel: highPain ? numPain : undefined,
 					message: 'GPX-Datei analysiert und Einheit gespeichert.'
 				};
 			}
@@ -524,6 +528,8 @@ export const actions = {
 			return {
 				action: 'completeMyWorkout',
 				success: true,
+				highPain: painLevel >= 5,
+				painLevel,
 				message: 'Einheit abgeschlossen und Feedback gespeichert.'
 			};
 		} catch (error) {
