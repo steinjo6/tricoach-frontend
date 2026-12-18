@@ -1,7 +1,4 @@
-import { env } from '$env/dynamic/public';
-
-const DEFAULT_API_BASE_URL =
-	'https://tricoach-backend-steinjo6-e4gad5b5b9e4cfdd.belgiumcentral-01.azurewebsites.net';
+import { getApiBaseUrl } from '#lib/server/api.js';
 
 const EMPTY_KPIS = {
 	totalWorkouts: 0,
@@ -23,9 +20,11 @@ export async function load({ url, fetch, cookies }) {
 	const token = cookies.get('jwt_token');
 	const onlyMine = url.searchParams.get('onlyMine') === 'true';
 
-	const baseUrl = env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
+	const baseUrl = getApiBaseUrl();
 	const kpisUrl = `${baseUrl}/api/workout/kpis?onlyMine=${onlyMine}`;
 	const weeklyStatsUrl = `${baseUrl}/api/workout/stats/weekly?onlyMine=${onlyMine}`;
+	const racesUrl = `${baseUrl}/api/race?pageNumber=1&pageSize=100`;
+	const workoutsUrl = `${baseUrl}/api/workout?pageNumber=1&pageSize=100`;
 
 	const headers = {};
 	if (token) {
@@ -34,12 +33,16 @@ export async function load({ url, fetch, cookies }) {
 
 	let kpis = EMPTY_KPIS;
 	let weeklyStats = EMPTY_WEEKLY_STATS;
+	let races = [];
+	let workouts = [];
 	let error = null;
 
 	try {
-		const [kpisRes, weeklyRes] = await Promise.allSettled([
+		const [kpisRes, weeklyRes, racesRes, workoutsRes] = await Promise.allSettled([
 			fetch(kpisUrl, { headers }),
-			fetch(weeklyStatsUrl, { headers })
+			fetch(weeklyStatsUrl, { headers }),
+			fetch(racesUrl, { headers }),
+			fetch(workoutsUrl, { headers })
 		]);
 
 		if (kpisRes.status === 'fulfilled') {
@@ -79,9 +82,29 @@ export async function load({ url, fetch, cookies }) {
 			console.error('[DEBUG] Weekly Stats Fetch-Fehler:', weeklyRes.reason);
 		}
 
+		if (racesRes.status === 'fulfilled') {
+			const response = racesRes.value;
+			if (response.ok) {
+				const text = await response.text();
+				const data = text ? JSON.parse(text) : {};
+				races = Array.isArray(data?.content) ? data.content : [];
+			}
+		}
+
+		if (workoutsRes.status === 'fulfilled') {
+			const response = workoutsRes.value;
+			if (response.ok) {
+				const text = await response.text();
+				const data = text ? JSON.parse(text) : {};
+				workouts = Array.isArray(data?.content) ? data.content : [];
+			}
+		}
+
 		return {
 			kpis,
 			weeklyStats,
+			races,
+			workouts,
 			onlyMine,
 			error
 		};
@@ -90,6 +113,8 @@ export async function load({ url, fetch, cookies }) {
 		return {
 			kpis: EMPTY_KPIS,
 			weeklyStats: EMPTY_WEEKLY_STATS,
+			races: [],
+			workouts: [],
 			onlyMine,
 			error: 'Backend nicht erreichbar oder Antwort fehlerhaft.'
 		};

@@ -53,3 +53,16 @@ Zugangsdaten der Test-User (`admin`, `coach`, `athlete`) werden nur in Moodle hi
 |       | athlete |       |           |                 |            |      |          |
 
 Deployment-Run (grün): _Link zum GitHub-Actions-Run eintragen_
+
+## UI-Mockups (01–04) & Abweichungen
+
+Die Benutzeroberfläche wurde an die Mockups 01–04 angeglichen (Dashboard, Workouts / Coach-Planer / Einheit abschliessen, AI Chat). Folgende begründete Abweichungen zum Stand der Mockups bestehen:
+
+1. **Intervallstrukturen (Mockup 03 vs. Domänenmodell):**
+   - *Mockup 03:* Zeigt strukturierte Tabellenzeilen/Formularfelder für einzelne Intervallschritte (z. B. Warm-up, Belastung, Pause, Cooldown).
+   - *Abweichung / Implementierung:* Das Backend- und Domänenmodell (`Workout`) führt kein eigenständiges Child-Schema für Intervallstrukturen, sondern bildet Einheitsdetails über `title`, `description` (z. B. Strukturvorgabe als Text), `sportType`, `durationMinutes` und `distanceKm` ab.
+2. **Schmerzskala / Pain Level (Mockup 02 vs. Domänenmodell):**
+   - *Mockup 02:* Referenziert teilweise eine Skala von 1–10.
+   - *Abweichung / Implementierung:* Die Schmerzskala (`painLevel`) reicht im Backend und in der UI konsistent von **0 bis 10** (0 = schmerzfrei / keine Schmerzen, 10 = stärkster Schmerz), entsprechend klinischer Standard-NRS (Numerische Ratingskala).
+3. **Mental Score (Mockup 02 / CompletedWorkout):**
+   - Erfassung der mentalen Verfassung (1–5) beim Abschliessen einer Einheit sowie beim GPX-Upload, konsistent mit dem KPI-Schnittstellenfeld `averageMentalScore` auf dem Dashboard.

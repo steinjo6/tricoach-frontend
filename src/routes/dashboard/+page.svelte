@@ -1,11 +1,19 @@
 <script>
+	import { calculateRaceCountdown, getNextUpcomingRace, getWorkoutsForWeek } from '#lib/ui-helpers.js';
+
 	let { data } = $props();
 	let kpis = $derived(data.kpis);
 	let weeklyStats = $derived(data.weeklyStats ?? []);
+	let races = $derived(data.races ?? []);
+	let workouts = $derived(data.workouts ?? []);
 	let onlyMine = $derived(data.onlyMine);
 	let error = $derived(data.error);
 
 	let selectedMetric = $state('distance'); // 'distance' | 'duration' | 'workouts'
+
+	let nextRace = $derived(getNextUpcomingRace(races));
+	let nextRaceCountdown = $derived(nextRace ? calculateRaceCountdown(nextRace.raceDate) : null);
+	let currentWeekDays = $derived(getWorkoutsForWeek(workouts));
 
 	function formatNumber(value, decimals = 1) {
 		if (value === null || value === undefined || Number.isNaN(Number(value))) {
@@ -89,6 +97,92 @@
 			{error}
 		</div>
 	{/if}
+
+	<!-- Mockup 01: Race Countdown Banner / Card -->
+	<div class="card shadow-sm mb-4 border-primary">
+		<div class="card-body p-3 p-md-4">
+			<div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+				<div class="d-flex align-items-center gap-3">
+					<div class="fs-1 text-primary">🏁</div>
+					<div>
+						<div class="text-uppercase small fw-bold text-muted tracking-wide">Nächster Zielwettkampf (Race)</div>
+						{#if nextRace}
+							<h2 class="h4 mb-0 fw-bold">{nextRace.name}</h2>
+							<div class="text-muted small">
+								Datum: <strong>{nextRace.raceDate}</strong>
+								{#if nextRace.distanceType}
+									· Distanz: <span class="badge bg-light text-dark border">{nextRace.distanceType}</span>
+								{/if}
+							</div>
+						{:else}
+							<h2 class="h5 mb-0 text-muted">Kein anstehender Zielwettkampf erfasst</h2>
+							<div class="small text-muted">Plane deinen nächsten Hauptwettkampf unter Races.</div>
+						{/if}
+					</div>
+				</div>
+
+				<div class="d-flex align-items-center gap-2">
+					{#if nextRace && nextRaceCountdown}
+						<div class="text-end me-2">
+							<span class="badge fs-6 px-3 py-2 {nextRaceCountdown.badgeClass}">
+								{nextRaceCountdown.text}
+							</span>
+						</div>
+					{/if}
+					<a href="/races" class="btn btn-sm btn-outline-primary">Zu den Zielwettkämpfen</a>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Mockup 01: Wochenübersicht geplanter Einheiten (scheduledDate) -->
+	<div class="card shadow-sm mb-4">
+		<div class="card-header bg-transparent d-flex justify-content-between align-items-center py-3">
+			<div>
+				<h2 class="h5 mb-0">Geplante Einheiten dieser Woche</h2>
+				<small class="text-muted">Wochenübersicht basierend auf <code>scheduledDate</code></small>
+			</div>
+			<a href="/workouts" class="btn btn-sm btn-primary">+ Einheit planen</a>
+		</div>
+		<div class="card-body p-2 p-md-3">
+			<div class="row g-2 g-md-3">
+				{#each currentWeekDays as day}
+					<div class="col-12 col-md">
+						<div class="card h-100 {day.isToday ? 'border-primary shadow-sm' : 'border-light-subtle bg-light-subtle'}">
+							<div class="card-header py-2 px-2 text-center {day.isToday ? 'bg-primary text-white fw-bold' : 'bg-transparent'}">
+								<div class="small text-uppercase">{day.dayName}</div>
+								<div class="fw-semibold" style="font-size: 0.85rem;">{day.formattedDate}</div>
+							</div>
+							<div class="card-body p-2 d-flex flex-column gap-1" style="min-height: 120px;">
+								{#if day.workouts.length > 0}
+									{#each day.workouts as wo}
+										<div class="p-2 rounded bg-white border small shadow-2xs">
+											<div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+												<span class="badge {wo.sportType === 'RUN' ? 'bg-info text-dark' : wo.sportType === 'BIKE' ? 'bg-success' : 'bg-primary'} py-0 px-1" style="font-size: 0.65rem;">
+													{wo.sportType}
+												</span>
+												<span class="text-muted" style="font-size: 0.7rem;">{wo.durationMinutes ?? '-'} min</span>
+											</div>
+											<div class="fw-semibold text-truncate" title={wo.title || wo.sportType}>
+												{wo.title || wo.sportType}
+											</div>
+											{#if wo.distanceKm}
+												<div class="text-muted" style="font-size: 0.7rem;">{formatNumber(wo.distanceKm)} km</div>
+											{/if}
+										</div>
+									{/each}
+								{:else}
+									<div class="text-muted text-center m-auto small py-2 fst-italic" style="font-size: 0.75rem;">
+										Ruhetag
+									</div>
+								{/if}
+							</div>
+						</div>
+					</div>
+				{/each}
+			</div>
+		</div>
+	</div>
 
 	<div class="row g-3 mb-4">
 		<div class="col-sm-6 col-lg-4 col-xl-2">
