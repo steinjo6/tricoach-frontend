@@ -38,7 +38,7 @@ async function signup(
   }
 
   try {
-    const response = await axios(options);
+    const response = await (auth.httpClient || axios)(options);
     
     // wait 2 seconds. Explanation: The user roles are set automatically on signup,
     // but we have to wait a short amount of time to make sure that the roles are
@@ -67,11 +67,9 @@ async function login(username, password, cookies) {
   };
 
   try {
-    const response = await axios(options);
+    const response = await (auth.httpClient || axios)(options);
     const { id_token, access_token } = response.data;
 
-    console.log(id_token);
-    
     // Get user info and set cookies
     const userInfo = await getUserInfo(access_token);
     
@@ -109,7 +107,7 @@ async function getUserInfo(access_token) {
   };
 
   try {
-    const response = await axios(options);
+    const response = await (auth.httpClient || axios)(options);
     return response.data;
   } catch (error) {
     throw error;
@@ -119,6 +117,7 @@ async function getUserInfo(access_token) {
 const auth = {
   signup,
   login,
+  httpClient: axios,
 };
 
 export default auth;

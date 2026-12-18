@@ -1,7 +1,5 @@
 import { json, error } from '@sveltejs/kit';
-import { env } from '$env/dynamic/private';
-
-const API_BASE_URL = env.API_BASE_URL || 'http://localhost:8080';
+import { getBackendUrl } from '#lib/server/config.js';
 
 /** @type {import('./$types').RequestHandler} */
 export async function POST({ request, cookies, fetch }) {
@@ -15,7 +13,8 @@ export async function POST({ request, cookies, fetch }) {
 		throw error(400, 'Die Nachricht darf nicht leer sein.');
 	}
 
-	const backendResponse = await fetch(`${API_BASE_URL}/api/chat`, {
+	const backendUrl = getBackendUrl();
+	const backendResponse = await fetch(`${backendUrl}/api/chat`, {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',

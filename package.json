@@ -8,7 +8,7 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
-		"test": "node --test src/lib/ui-helpers.test.js"
+		"test": "node --import ./tests-register.js --test \"src/**/*.test.js\""
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-node": "^6.0.0",

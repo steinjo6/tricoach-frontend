@@ -66,3 +66,17 @@ Die Benutzeroberfläche wurde an die Mockups 01–04 angeglichen (Dashboard, Wor
    - *Abweichung / Implementierung:* Die Schmerzskala (`painLevel`) reicht im Backend und in der UI konsistent von **0 bis 10** (0 = schmerzfrei / keine Schmerzen, 10 = stärkster Schmerz), entsprechend klinischer Standard-NRS (Numerische Ratingskala).
 3. **Mental Score (Mockup 02 / CompletedWorkout):**
    - Erfassung der mentalen Verfassung (1–5) beim Abschliessen einer Einheit sowie beim GPX-Upload, konsistent mit dem KPI-Schnittstellenfeld `averageMentalScore` auf dem Dashboard.
+
+## Optionale Anforderungen / Sicherheit
+
+### Authentifizierung & ROPG-Entscheid (Resource Owner Password Credentials)
+
+Die TriCoach-Architektur nutzt zur Benutzeranmeldung den Resource Owner Password Credentials Grant (ROPG) direkt gegen die Auth0-Token-Endpunkte (`/oauth/token` mit `grant_type: password`). Im Rahmen des Security-Reviews wurde bewusst auf einen Umbau auf Auth0 Universal Login (Authorization Code Grant mit PKCE) verzichtet. Die Gründe für diesen Architekturentscheid sind:
+
+1. **Nahtlose User Experience & vorgegebene UI-Mockups:** Die Anwendung bietet ein konsistentes, direkt in das SvelteKit-Frontend integriertes Login- und Registrierungsformular ohne sichtbare Redirect-Kaskaden zu externen Identity-Provider-Domains.
+2. **Server-Side Token Handling (BFF-Pattern):** Credentials und empfangene Tokens werden ausschliesslich in SvelteKit-Server-Routen verarbeitet. Die Speicherung erfolgt in `httpOnly`, `sameSite: 'lax'` (und in Produktion `secure`) Cookies, sodass Browser-seitiges JavaScript zu keinem Zeitpunkt Zugriff auf Tokens oder Credentials hat.
+3. **Aufwand-Nutzen-Verhältnis im Semesterprojekt-Scope:** Ein Wechsel auf Universal Login würde einen vollständigen Redirect- und Callback-Flow erfordern, ohne für den definierten Einsatzkontext mit Server-Side-Cookies einen zusätzlichen Sicherheitsgewinn zu bieten.
+4. **Hardening-Massnahmen:**
+   - Entfernung sämtlicher Token-Logs (`id_token`, `access_token`) im Server-Code (Behebung Security-Findings F1, F2, F10).
+   - Sanitization von Fehlermeldungen bei fehlgeschlagenen Login- und Signup-Versuchen (kein Durchreichen sensibler Request-Payloaddaten in Fehlermeldungen oder Logs).
+   - Zentrale Konfiguration der Backend-Basis-URL über `src/lib/server/config.js` mit strikten Fallbacks.

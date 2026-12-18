@@ -11,7 +11,7 @@ export const actions = {
       // Call the auth.js login function - it handles cookie setting
       await auth.login(email, password, cookies);
     } catch (error) {
-      console.error('Login error:', error);
+      console.error('Login error:', error?.message || 'Authentication failed');
       return fail(400, {
         error: 'Login failed. Please check your credentials.'
       });
