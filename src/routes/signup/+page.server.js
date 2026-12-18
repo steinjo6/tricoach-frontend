@@ -13,7 +13,7 @@ export const actions = {
       // Call the auth.js signup function - it handles cookie setting
       await auth.signup(email, password, firstName, lastName, cookies);
     } catch (error) {
-      console.error('Signup error:', error);
+      console.error('Signup error:', error?.message || 'Registration failed');
       return fail(400, {
         error: 'Signup failed. Please try again.'
       });

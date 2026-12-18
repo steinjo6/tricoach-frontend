@@ -1,10 +1,9 @@
-import { env } from '$env/dynamic/public';
+import { DEFAULT_BACKEND_URL, getBackendUrl } from '#lib/server/config.js';
 
-export const DEFAULT_API_BASE_URL =
-	'https://tricoach-backend-steinjo6-e4gad5b5b9e4cfdd.belgiumcentral-01.azurewebsites.net';
+export const DEFAULT_API_BASE_URL = DEFAULT_BACKEND_URL;
 
 export function getApiBaseUrl() {
-	return env.PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL;
+	return getBackendUrl();
 }
 
 /**
