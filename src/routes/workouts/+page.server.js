@@ -96,6 +96,7 @@ export const actions = {
 		const file = formData.get('file');
 		const rpeRaw = formData.get('rpe')?.toString().trim();
 		const painLevelRaw = formData.get('painLevel')?.toString().trim();
+		const mentalScoreRaw = formData.get('mentalScore')?.toString().trim();
 		const feedbackComment = formData.get('feedbackComment')?.toString().trim();
 
 		if (!workoutId) {
@@ -123,6 +124,9 @@ export const actions = {
 		if (painLevelRaw) {
 			backendFormData.append('painLevel', painLevelRaw);
 		}
+		if (mentalScoreRaw) {
+			backendFormData.append('mentalScore', mentalScoreRaw);
+		}
 		if (feedbackComment) {
 			backendFormData.append('feedbackComment', feedbackComment);
 		}
@@ -138,6 +142,32 @@ export const actions = {
 			);
 
 			if (response.ok) {
+				// If mentalScore was provided, update completed workout record with mentalScore
+				if (mentalScoreRaw && Number.isInteger(Number(mentalScoreRaw))) {
+					try {
+						// Look up the newly created completed workout for this workoutId
+						const compRes = await fetch(`${getApiBaseUrl()}/api/completedworkout?pageNumber=1&pageSize=50`, {
+							headers: { Authorization: `Bearer ${token}` }
+						});
+						if (compRes.ok) {
+							const compData = await compRes.json();
+							const matching = (compData.content || []).find((c) => c.workoutId === workoutId);
+							if (matching?.id) {
+								await fetch(`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(matching.id)}`, {
+									method: 'PUT',
+									headers: {
+										'Content-Type': 'application/json',
+										Authorization: `Bearer ${token}`
+									},
+									body: JSON.stringify({ mentalScore: Number(mentalScoreRaw) })
+								});
+							}
+						}
+					} catch (e) {
+						console.warn('[DEBUG] Optional mentalScore sync error after GPX upload:', e);
+					}
+				}
+
 				return {
 					action: 'uploadGpx',
 					success: true,
@@ -481,6 +511,7 @@ export const actions = {
 		const workoutId = formData.get('workoutId')?.toString();
 		const rpe = Number(formData.get('rpe'));
 		const painLevel = Number(formData.get('painLevel'));
+		const mentalScoreRaw = formData.get('mentalScore')?.toString().trim();
 		const feedbackComment = formData.get('feedbackComment')?.toString().trim() || null;
 
 		if (!workoutId || !Number.isInteger(rpe) || rpe < 1 || rpe > 10) {
@@ -496,6 +527,14 @@ export const actions = {
 				action: 'completeMyWorkout',
 				success: false,
 				message: 'Pain Level ist ein Pflichtfeld und muss zwischen 0 und 10 liegen.'
+			});
+		}
+
+		if (mentalScoreRaw && (!Number.isInteger(Number(mentalScoreRaw)) || Number(mentalScoreRaw) < 1 || Number(mentalScoreRaw) > 5)) {
+			return fail(400, {
+				action: 'completeMyWorkout',
+				success: false,
+				message: 'Mental Score muss zwischen 1 und 5 liegen.'
 			});
 		}
 
@@ -521,6 +560,32 @@ export const actions = {
 					message: await extractApiErrorMessage(response, 'Abschliessen fehlgeschlagen')
 				});
 			}
+
+			// If mentalScore provided, persist it to completedworkout
+			if (mentalScoreRaw && Number.isInteger(Number(mentalScoreRaw))) {
+				try {
+					const compRes = await fetch(`${getApiBaseUrl()}/api/completedworkout?pageNumber=1&pageSize=50`, {
+						headers: { Authorization: `Bearer ${token}` }
+					});
+					if (compRes.ok) {
+						const compData = await compRes.json();
+						const matching = (compData.content || []).find((c) => c.workoutId === workoutId);
+						if (matching?.id) {
+							await fetch(`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(matching.id)}`, {
+								method: 'PUT',
+								headers: {
+									'Content-Type': 'application/json',
+									Authorization: `Bearer ${token}`
+								},
+								body: JSON.stringify({ mentalScore: Number(mentalScoreRaw) })
+							});
+						}
+					}
+				} catch (e) {
+					console.warn('[DEBUG] Optional mentalScore update error:', e);
+				}
+			}
+
 			return {
 				action: 'completeMyWorkout',
 				success: true,

@@ -1,5 +1,6 @@
 <script>
 	import { tick } from 'svelte';
+	import { renderMarkdown } from '#lib/ui-helpers.js';
 
 	let messages = $state([
 		{
@@ -70,208 +71,120 @@
 	}
 </script>
 
-<div class="chat-wrapper">
-	<header class="chat-header">
-		<h1>TriCoach AI Chat</h1>
-		<p>Direkter Zugriff auf deine Workouts und Athletendaten</p>
-	</header>
-
-	<div class="suggestions">
-		{#each suggestions as suggestion}
-			<button
-				type="button"
-				class="suggestion-chip"
-				disabled={loading}
-				onclick={() => sendMessage(suggestion)}
-			>
-				{suggestion}
-			</button>
-		{/each}
-	</div>
-
-	<div class="messages" bind:this={chatContainer}>
-		{#each messages as msg}
-			<div class="message-row {msg.role}">
-				<div class="bubble">
-					<span class="sender">{msg.role === 'user' ? 'Du' : 'TriCoach AI'}</span>
-					<p>{msg.content}</p>
+<div class="container py-3" style="max-width: 860px;">
+	<div class="card shadow-sm border-0 d-flex flex-column" style="height: calc(100vh - 140px); min-height: 520px;">
+		<div class="card-header bg-white border-bottom py-3">
+			<div class="d-flex justify-content-between align-items-center">
+				<div>
+					<h1 class="h4 mb-1 d-flex align-items-center gap-2">
+						<span>💬</span> TriCoach AI Chat
+					</h1>
+					<p class="text-muted small mb-0">
+						Direkter Zugriff auf deine Workouts, Athletendaten und Trainingspläne
+					</p>
 				</div>
+				<span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1">
+					AI Assistant
+				</span>
 			</div>
-		{/each}
+		</div>
 
-		{#if loading}
-			<div class="message-row assistant">
-				<div class="bubble typing">
-					<span class="sender">TriCoach AI</span>
-					<p>Analysiert deine Daten...</p>
+		<div class="p-2 border-bottom bg-light d-flex flex-wrap gap-1 align-items-center">
+			<span class="text-muted small me-1">Vorschläge:</span>
+			{#each suggestions as suggestion}
+				<button
+					type="button"
+					class="btn btn-sm btn-outline-secondary rounded-pill py-0 px-2"
+					style="font-size: 0.78rem;"
+					disabled={loading}
+					onclick={() => sendMessage(suggestion)}
+				>
+					{suggestion}
+				</button>
+			{/each}
+		</div>
+
+		<div class="card-body p-3 overflow-y-auto d-flex flex-column gap-3 bg-body-tertiary" bind:this={chatContainer}>
+			{#each messages as msg}
+				<div class="d-flex {msg.role === 'user' ? 'justify-content-end' : 'justify-content-start'}">
+					<div
+						class="p-3 rounded-3 shadow-2xs {msg.role === 'user'
+							? 'bg-primary text-white'
+							: 'bg-white text-dark border'}"
+						style="max-width: 82%; line-height: 1.5;"
+					>
+						<div class="small fw-bold mb-1 {msg.role === 'user' ? 'text-white-50' : 'text-muted'}" style="font-size: 0.72rem;">
+							{msg.role === 'user' ? 'Du' : 'TriCoach AI'}
+						</div>
+						<div class="chat-bubble-content">
+							{#if msg.role === 'assistant'}
+								<!-- Safe rendered Markdown -->
+								{@html renderMarkdown(msg.content)}
+							{:else}
+								<p class="mb-0" style="white-space: pre-wrap;">{msg.content}</p>
+							{/if}
+						</div>
+					</div>
 				</div>
+			{/each}
+
+			{#if loading}
+				<div class="d-flex justify-content-start">
+					<div class="p-3 rounded-3 bg-white border text-muted shadow-2xs d-flex align-items-center gap-2">
+						<div class="spinner-border spinner-border-sm text-primary" role="status">
+							<span class="visually-hidden">Laden...</span>
+						</div>
+						<span class="small fst-italic">TriCoach AI analysiert deine Daten...</span>
+					</div>
+				</div>
+			{/if}
+		</div>
+
+		{#if errorMessage}
+			<div class="alert alert-danger mb-0 rounded-0 border-0 border-top py-2 px-3 d-flex justify-content-between align-items-center" role="alert">
+				<span class="small">⚠️ {errorMessage}</span>
+				<button type="button" class="btn-close btn-sm" aria-label="Close" onclick={() => (errorMessage = '')}></button>
 			</div>
 		{/if}
+
+		<div class="card-footer bg-white border-top p-2 p-md-3">
+			<form class="d-flex gap-2 align-items-center" onsubmit={handleSubmit}>
+				<textarea
+					rows="2"
+					class="form-control"
+					bind:value={input}
+					onkeydown={handleKeydown}
+					placeholder="Nachricht an TriCoach senden... (Enter = Senden, Shift+Enter = neue Zeile)"
+					disabled={loading}
+					style="resize: none;"
+				></textarea>
+				<button
+					type="submit"
+					class="btn btn-primary d-flex align-items-center gap-1 px-3 py-2 h-100"
+					disabled={loading || !input.trim()}
+				>
+					{#if loading}
+						<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+						<span>Sendet...</span>
+					{:else}
+						<span>Senden</span>
+						<span>➤</span>
+					{/if}
+				</button>
+			</form>
+		</div>
 	</div>
-
-	{#if errorMessage}
-		<div class="error-banner">{errorMessage}</div>
-	{/if}
-
-	<form class="input-bar" onsubmit={handleSubmit}>
-		<textarea
-			rows="2"
-			bind:value={input}
-			onkeydown={handleKeydown}
-			placeholder="Nachricht an TriCoach senden... (Enter zum Senden, Shift+Enter für Zeilenumbruch)"
-			disabled={loading}
-		></textarea>
-		<button type="submit" disabled={loading || !input.trim()}>
-			{loading ? 'Sendet...' : 'Senden'}
-		</button>
-	</form>
 </div>
 
 <style>
-	.chat-wrapper {
-		max-width: 820px;
-		margin: 1.5rem auto;
-		padding: 0 1rem;
-		display: flex;
-		flex-direction: column;
-		height: calc(100vh - 140px);
-		min-height: 500px;
+	:global(.chat-bubble-content p:last-child) {
+		margin-bottom: 0;
 	}
-
-	.chat-header h1 {
-		margin: 0;
-		font-size: 1.5rem;
+	:global(.chat-bubble-content ul) {
+		margin-bottom: 0.5rem;
 	}
-
-	.chat-header p {
-		margin: 0.25rem 0 0.75rem;
-		color: #64748b;
-		font-size: 0.9rem;
-	}
-
-	.suggestions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		margin-bottom: 0.75rem;
-	}
-
-	.suggestion-chip {
-		background: #f1f5f9;
-		border: 1px solid #cbd5e1;
-		border-radius: 999px;
-		padding: 0.35rem 0.75rem;
-		font-size: 0.8rem;
-		cursor: pointer;
-		color: #1e293b;
-	}
-
-	.suggestion-chip:hover:not(:disabled) {
-		background: #e2e8f0;
-	}
-
-	.messages {
-		flex: 1;
-		overflow-y: auto;
-		border: 1px solid #e2e8f0;
-		border-radius: 0.75rem;
-		padding: 1rem;
-		background: #f8fafc;
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	.message-row {
-		display: flex;
-	}
-
-	.message-row.user {
-		justify-content: flex-end;
-	}
-
-	.message-row.assistant {
-		justify-content: flex-start;
-	}
-
-	.bubble {
-		max-width: 78%;
-		padding: 0.75rem 1rem;
-		border-radius: 0.75rem;
-		line-height: 1.45;
-		white-space: pre-wrap;
-	}
-
-	.user .bubble {
-		background: #2563eb;
-		color: #ffffff;
-	}
-
-	.assistant .bubble {
-		background: #ffffff;
-		color: #0f172a;
-		border: 1px solid #e2e8f0;
-	}
-
-	.sender {
-		display: block;
-		font-size: 0.72rem;
-		font-weight: 600;
-		opacity: 0.75;
+	:global(.chat-bubble-content pre) {
+		margin-top: 0.25rem;
 		margin-bottom: 0.25rem;
-	}
-
-	.bubble p {
-		margin: 0;
-	}
-
-	.typing p {
-		font-style: italic;
-		color: #64748b;
-	}
-
-	.error-banner {
-		margin-top: 0.5rem;
-		padding: 0.6rem 0.85rem;
-		border-radius: 0.5rem;
-		background: #fee2e2;
-		color: #991b1b;
-		font-size: 0.875rem;
-	}
-
-	.input-bar {
-		display: flex;
-		gap: 0.5rem;
-		margin-top: 0.75rem;
-	}
-
-	textarea {
-		flex: 1;
-		resize: none;
-		border: 1px solid #cbd5e1;
-		border-radius: 0.5rem;
-		padding: 0.65rem 0.8rem;
-		font-family: inherit;
-		font-size: 0.95rem;
-	}
-
-	textarea:focus {
-		outline: 2px solid #2563eb;
-		border-color: transparent;
-	}
-
-	button[type='submit'] {
-		padding: 0 1.25rem;
-		border: none;
-		border-radius: 0.5rem;
-		background: #2563eb;
-		color: #ffffff;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	button[type='submit']:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
 	}
 </style>

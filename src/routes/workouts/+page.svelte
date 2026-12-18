@@ -27,6 +27,7 @@
   let activeWorkoutToComplete = $state(null);
   let rpe = $state(5);
   let painLevel = $state(0);
+  let mentalScore = $state(3);
   let feedbackComment = $state('');
   let completeError = $state('');
 
@@ -35,6 +36,7 @@
   let gpxFile = $state(null);
   let gpxRpe = $state('');
   let gpxPainLevel = $state('');
+  let gpxMentalScore = $state('');
   let gpxComment = $state('');
   let gpxError = $state('');
 
@@ -112,6 +114,7 @@
     activeWorkoutToComplete = workout;
     rpe = 5;
     painLevel = 0;
+    mentalScore = 3;
     feedbackComment = '';
     completeError = '';
   }
@@ -126,6 +129,7 @@
     gpxFile = null;
     gpxRpe = '';
     gpxPainLevel = '';
+    gpxMentalScore = '';
     gpxComment = '';
     gpxError = '';
   }
@@ -202,7 +206,10 @@
       Number(rpe) <= 10 &&
       Number.isInteger(Number(painLevel)) &&
       Number(painLevel) >= 0 &&
-      Number(painLevel) <= 10
+      Number(painLevel) <= 10 &&
+      Number.isInteger(Number(mentalScore)) &&
+      Number(mentalScore) >= 1 &&
+      Number(mentalScore) <= 5
   );
 
   let coachSelectableRaces = $derived(availableRacesForAthlete(coachAthleteId));
@@ -236,126 +243,138 @@
 
 {#if isCoach}
   <div class="row">
-    <div class="col-md-8 mb-4">
-      <h2>Create Workout (Coach)</h2>
+    <div class="col-lg-10 col-xl-8 mb-4">
+      <div class="card shadow-sm border-primary">
+        <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
+          <h2 class="h5 mb-0">Coach-Planer: Workout planen &amp; Athlet zuweisen (Mockup 03)</h2>
+          <span class="badge bg-light text-primary">Coach / Admin</span>
+        </div>
+        <div class="card-body p-3 p-md-4">
+          <form method="POST" action="?/createWorkout">
+            <div class="row">
+              <div class="col-md-6 mb-3">
+                <label for="athleteId" class="form-label fw-semibold">Athlet zuweisen <span class="text-danger">*</span></label>
+                {#if athletes && athletes.length > 0}
+                  <select
+                    class="form-select"
+                    id="athleteId"
+                    name="athleteId"
+                    bind:value={coachAthleteId}
+                    required
+                  >
+                    <option value="">-- Athlet auswählen --</option>
+                    {#each athletes as athlete}
+                      <option value={athlete.id}>{athlete.name} ({athlete.email})</option>
+                    {/each}
+                  </select>
+                {:else}
+                  <input
+                    type="text"
+                    class="form-control"
+                    id="athleteId"
+                    name="athleteId"
+                    placeholder="z. B. 6ad72ceaefdac68d61369a7e"
+                    bind:value={coachAthleteId}
+                    required
+                  />
+                {/if}
+                <div class="form-text">Weist die geplante Einheit direkt dem gewählten Athleten zu.</div>
+              </div>
 
-      <form method="POST" action="?/createWorkout">
-        <div class="row">
-          <div class="col-md-6 mb-3">
-            <label for="athleteId" class="form-label">Athlet</label>
-            {#if athletes && athletes.length > 0}
-              <select
-                class="form-select"
-                id="athleteId"
-                name="athleteId"
-                bind:value={coachAthleteId}
-                required
-              >
-                <option value="">-- Athlet wählen --</option>
-                {#each athletes as athlete}
-                  <option value={athlete.id}>{athlete.name} ({athlete.email})</option>
+              <div class="col-md-6 mb-3">
+                <label for="coachTitle" class="form-label fw-semibold">Titel der Einheit <span class="text-danger">*</span></label>
+                <input
+                  type="text"
+                  class="form-control"
+                  id="coachTitle"
+                  name="title"
+                  placeholder="z. B. Intervalltraining oder GA1 Ausdauer"
+                  required
+                />
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label for="coachDescription" class="form-label fw-semibold">Beschreibung &amp; Vorgaben</label>
+              <textarea
+                class="form-control"
+                id="coachDescription"
+                name="description"
+                rows="2"
+                placeholder="z. B. 10 min Aufwärmen, 3x10 min Schwellenbereich, 10 min Auslaufen (Hinweis: Intervallstrukturen werden als Text erfasst)"
+              ></textarea>
+              <div class="form-text text-muted">
+                Hinweis: Strukturierte Intervallblöcke werden im aktuellen Domänenmodell als Beschreibungstext abgebildet (siehe README).
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="col-md-3 mb-3">
+                <label for="sportType" class="form-label fw-semibold">Sportart <span class="text-danger">*</span></label>
+                <select class="form-select" id="sportType" name="sportType" required>
+                  <option value="RUN">RUN (Laufen)</option>
+                  <option value="BIKE">BIKE (Rad)</option>
+                  <option value="SWIM">SWIM (Schwimmen)</option>
+                </select>
+              </div>
+
+              <div class="col-md-3 mb-3">
+                <label for="coachDurationMinutes" class="form-label fw-semibold">Soll-Dauer (min) <span class="text-danger">*</span></label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  class="form-control"
+                  id="coachDurationMinutes"
+                  name="durationMinutes"
+                  value="45"
+                  required
+                />
+              </div>
+
+              <div class="col-md-3 mb-3">
+                <label for="distanceKm" class="form-label fw-semibold">Distanz (km) <span class="text-danger">*</span></label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  class="form-control"
+                  id="distanceKm"
+                  name="distanceKm"
+                  placeholder="10.5"
+                  required
+                />
+              </div>
+
+              <div class="col-md-3 mb-3">
+                <label for="coachScheduledDate" class="form-label fw-semibold">Geplantes Datum <span class="text-danger">*</span></label>
+                <input
+                  type="date"
+                  class="form-control"
+                  id="coachScheduledDate"
+                  name="scheduledDate"
+                  value={getTodayIso()}
+                  required
+                />
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label for="coachRaceId" class="form-label fw-semibold">Zielwettkampf / Race (optional)</label>
+              <select class="form-select" id="coachRaceId" name="raceId">
+                <option value="">-- Kein Zielwettkampf --</option>
+                {#each coachSelectableRaces as race}
+                  <option value={race.id}>{race.name} ({race.raceDate} · {race.distanceType})</option>
                 {/each}
               </select>
-            {:else}
-              <input
-                type="text"
-                class="form-control"
-                id="athleteId"
-                name="athleteId"
-                placeholder="z. B. 6ad72ceaefdac68d61369a7e"
-                bind:value={coachAthleteId}
-                required
-              />
-            {/if}
-          </div>
+            </div>
 
-          <div class="col-md-6 mb-3">
-            <label for="coachTitle" class="form-label">Titel</label>
-            <input
-              type="text"
-              class="form-control"
-              id="coachTitle"
-              name="title"
-              placeholder="z. B. Tempodauerlauf"
-              required
-            />
-          </div>
+            <button type="submit" class="btn btn-primary px-4">
+              Workout planen &amp; zuweisen
+            </button>
+          </form>
         </div>
-
-        <div class="mb-3">
-          <label for="coachDescription" class="form-label">Beschreibung</label>
-          <input
-            type="text"
-            class="form-control"
-            id="coachDescription"
-            name="description"
-            placeholder="z. B. 3x10 min Schwelle"
-          />
-        </div>
-
-        <div class="row">
-          <div class="col-md-3 mb-3">
-            <label for="sportType" class="form-label">Sportart</label>
-            <select class="form-select" id="sportType" name="sportType" required>
-              <option value="RUN">RUN</option>
-              <option value="BIKE">BIKE</option>
-              <option value="SWIM">SWIM</option>
-            </select>
-          </div>
-
-          <div class="col-md-3 mb-3">
-            <label for="coachDurationMinutes" class="form-label">Soll-Dauer (min)</label>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              class="form-control"
-              id="coachDurationMinutes"
-              name="durationMinutes"
-              value="45"
-              required
-            />
-          </div>
-
-          <div class="col-md-3 mb-3">
-            <label for="distanceKm" class="form-label">Distanz (km)</label>
-            <input
-              type="number"
-              min="0"
-              step="0.1"
-              class="form-control"
-              id="distanceKm"
-              name="distanceKm"
-              placeholder="10.5"
-              required
-            />
-          </div>
-
-          <div class="col-md-3 mb-3">
-            <label for="coachScheduledDate" class="form-label">Datum</label>
-            <input
-              type="date"
-              class="form-control"
-              id="coachScheduledDate"
-              name="scheduledDate"
-              value={getTodayIso()}
-              required
-            />
-          </div>
-        </div>
-
-        <div class="mb-3">
-          <label for="coachRaceId" class="form-label">Zielwettkampf (optional)</label>
-          <select class="form-select" id="coachRaceId" name="raceId">
-            <option value="">-- Kein Zielwettkampf --</option>
-            {#each coachSelectableRaces as race}
-              <option value={race.id}>{race.name} ({race.raceDate} · {race.distanceType})</option>
-            {/each}
-          </select>
-        </div>
-
-        <button type="submit" class="btn btn-primary">Create Workout</button>
-      </form>
+      </div>
     </div>
   </div>
 
@@ -696,19 +715,43 @@
             </div>
 
             <div class="mb-3">
-              <label for="painLevelInput" class="form-label">Pain Level (Pflichtfeld, 0–10)</label>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label for="painLevelInput" class="form-label mb-0">Pain Level (Pflichtfeld, 0–10): <span class="badge bg-secondary">{painLevel}</span></label>
+              </div>
               <input
-                type="number"
+                type="range"
                 id="painLevelInput"
                 name="painLevel"
-                class="form-control"
+                class="form-range"
                 min="0"
                 max="10"
                 step="1"
                 bind:value={painLevel}
                 required
               />
-              <div class="form-text">0 = keine Schmerzen, 10 = starke Schmerzen</div>
+              <div class="d-flex justify-content-between text-muted small">
+                <span>0 (Kein Schmerz)</span>
+                <span>5 (Mässig)</span>
+                <span>10 (Sehr stark)</span>
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label for="mentalScoreInput" class="form-label">Mental Score (Pflichtfeld, 1–5): <span class="badge bg-primary">{mentalScore}</span></label>
+              <select
+                id="mentalScoreInput"
+                name="mentalScore"
+                class="form-select"
+                bind:value={mentalScore}
+                required
+              >
+                <option value={1}>1 - Sehr erschöpft / demotiviert</option>
+                <option value={2}>2 - Eher erschöpft</option>
+                <option value={3}>3 - Neutral / Ausgeglichen</option>
+                <option value={4}>4 - Gut / Motiviert</option>
+                <option value={5}>5 - Sehr stark / Top motiviert</option>
+              </select>
+              <div class="form-text">Mentale Verfassung und Motivation bei Durchführung (1–5)</div>
             </div>
 
             <div class="mb-3">
@@ -725,7 +768,7 @@
 
             {#if !isFeedbackValid}
               <div class="alert alert-warning py-2" role="alert">
-                Bitte gib gültige Ganzzahlen für RPE (1–10) und Pain Level (0–10) ein.
+                Bitte gib gültige Werte für RPE (1–10), Pain Level (0–10) und Mental Score (1–5) ein.
               </div>
             {/if}
           </div>
@@ -803,8 +846,8 @@
             </div>
 
             <div class="row">
-              <div class="col-md-6 mb-3">
-                <label for="gpxRpeInput" class="form-label">RPE (optional, 1–10)</label>
+              <div class="col-md-4 mb-3">
+                <label for="gpxRpeInput" class="form-label">RPE (1–10)</label>
                 <input
                   type="number"
                   id="gpxRpeInput"
@@ -814,11 +857,12 @@
                   max="10"
                   step="1"
                   bind:value={gpxRpe}
+                  placeholder="z. B. 6"
                 />
               </div>
 
-              <div class="col-md-6 mb-3">
-                <label for="gpxPainInput" class="form-label">Pain Level (optional, 0–10)</label>
+              <div class="col-md-4 mb-3">
+                <label for="gpxPainInput" class="form-label">Pain (0–10)</label>
                 <input
                   type="number"
                   id="gpxPainInput"
@@ -828,7 +872,25 @@
                   max="10"
                   step="1"
                   bind:value={gpxPainLevel}
+                  placeholder="0–10"
                 />
+              </div>
+
+              <div class="col-md-4 mb-3">
+                <label for="gpxMentalInput" class="form-label">Mental Score (1–5)</label>
+                <select
+                  id="gpxMentalInput"
+                  name="mentalScore"
+                  class="form-select"
+                  bind:value={gpxMentalScore}
+                >
+                  <option value="">-- Optional --</option>
+                  <option value="1">1 - Erschöpft</option>
+                  <option value="2">2 - Eher matt</option>
+                  <option value="3">3 - Ausgeglichen</option>
+                  <option value="4">4 - Motiviert</option>
+                  <option value="5">5 - Top Form</option>
+                </select>
               </div>
             </div>
 

@@ -1,6 +1,7 @@
 <script>
     let { data } = $props();
-    let { user, isAuthenticated } = data;
+    let user = $derived(data.user);
+    let isAuthenticated = $derived(data.isAuthenticated);
 </script>
 
 <div class="container mt-4">
