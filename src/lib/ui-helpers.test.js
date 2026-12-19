@@ -5,6 +5,7 @@ import {
 	renderMarkdown,
 	calculateRaceCountdown,
 	getNextUpcomingRace,
+	getWeekDateRange,
 	getWorkoutsForWeek
 } from './ui-helpers.js';
 
@@ -152,6 +153,22 @@ describe('ui-helpers test suite', () => {
 			assert.equal(days[2].workouts.length, 1);
 			assert.equal(days[2].workouts[0].title, 'Mittwochsrad');
 			assert.equal(days[1].workouts.length, 0); // Tuesday
+		});
+
+		describe('getWeekDateRange', () => {
+			test('returns the selected Monday-to-Sunday range across year boundaries', () => {
+				assert.deepEqual(getWeekDateRange(new Date(2026, 11, 31, 10), 1), {
+					from: '2027-01-04',
+					to: '2027-01-10'
+				});
+			});
+
+			test('supports the previous week from a Sunday reference', () => {
+				assert.deepEqual(getWeekDateRange(new Date(2026, 5, 21, 10), -1), {
+					from: '2026-06-08',
+					to: '2026-06-14'
+				});
+			});
 		});
 	});
 });

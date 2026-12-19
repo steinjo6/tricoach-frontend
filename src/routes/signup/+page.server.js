@@ -8,14 +8,20 @@ export const actions = {
     const password = data.get('password');
     const firstName = data.get('firstName');
     const lastName = data.get('lastName');
+    const role = data.get('role')?.toString().toUpperCase();
+
+    if (role !== 'COACH' && role !== 'ATHLETE') {
+      return fail(400, { error: 'Bitte wähle Coach oder Athlete als Rolle.' });
+    }
 
     try {
-      // Call the auth.js signup function - it handles cookie setting
-      await auth.signup(email, password, firstName, lastName, cookies);
+      await auth.signup(email, password, firstName, lastName, role, cookies);
     } catch (error) {
-      console.error('Signup error:', error?.message || 'Registration failed');
-      return fail(400, {
-        error: 'Signup failed. Please try again.'
+      console.error('Signup failed:', error?.status || 'authentication or registration error');
+      return fail(error?.status || 400, {
+        error: error?.publicMessage
+          ? error.message
+          : 'Registrierung fehlgeschlagen. Bitte prüfe deine Angaben und versuche es erneut.'
       });
     }
     

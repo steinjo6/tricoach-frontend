@@ -1,4 +1,6 @@
 import { json, redirect } from '@sveltejs/kit';
+import { getApiBaseUrl } from '#lib/server/api.js';
+import { getAllowedRoles } from '#lib/roles.js';
 
 // '/logout' stays public so stale cookies can always be cleared
 const PUBLIC_ROUTES = ['/', '/login', '/signup', '/logout'];
@@ -16,7 +18,7 @@ export async function handle({ event, resolve }) {
         try {
             event.locals.user = JSON.parse(userInfoCookie);
         } catch (error) {
-            console.error('Failed to parse user info cookie:', error);
+            console.warn('[AUTH] Ignoring malformed user info cookie.');
             event.locals.user = {};
         }
     } else {
@@ -24,27 +26,30 @@ export async function handle({ event, resolve }) {
         event.locals.user = {};
     }
 
-    // isAuthenticated: we assume that users are authenticated if the property "user.name" exists
-    if (jwt_token && event.locals.user && event.locals.user.name) {
-        event.locals.isAuthenticated = true;
-    } else {
-        event.locals.isAuthenticated = false;
+    event.locals.isAuthenticated = Boolean(jwt_token);
+
+    let roles = getAllowedRoles(event.locals.user);
+    if (event.locals.isAuthenticated && roles.length === 0) {
+        try {
+            const response = await event.fetch(`${getApiBaseUrl()}/api/user/me`, {
+                headers: { Authorization: `Bearer ${jwt_token}` }
+            });
+            if (response.ok) {
+                const backendUser = await response.json();
+                roles = getAllowedRoles(backendUser);
+                event.locals.user = { ...event.locals.user, ...backendUser, user_roles: roles };
+            } else {
+                console.warn(`[AUTH] Role fallback failed with status ${response.status}.`);
+            }
+        } catch (error) {
+            console.warn('[AUTH] Role fallback request failed:', error?.message || 'Backend unavailable.');
+        }
     }
 
-    // Normalize user roles and derive capability flags
-    const rawRoles =
-        event.locals.isAuthenticated && Array.isArray(event.locals.user?.user_roles)
-            ? event.locals.user.user_roles.map((role) => String(role).toLowerCase())
-            : [];
-
-    const isAdmin = rawRoles.includes('admin');
-    const isCoach = rawRoles.includes('coach') || isAdmin;
-    const isAthlete = rawRoles.includes('athlete') || isCoach;
-
-    event.locals.roles = rawRoles;
-    event.locals.isAdmin = isAdmin;
-    event.locals.isCoach = isCoach;
-    event.locals.isAthlete = isAthlete;
+    event.locals.roles = roles;
+    event.locals.isAdmin = false;
+    event.locals.isCoach = roles.includes('COACH');
+    event.locals.isAthlete = roles.includes('ATHLETE');
 
     // Global login guard: everything except the public routes requires authentication
     const { pathname } = event.url;

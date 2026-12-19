@@ -1,5 +1,6 @@
 <script>
   import { enhance } from '$app/forms';
+  import { guardedEnhance, preventDuplicateSubmit } from '#lib/form-submit.js';
 
   let { data, form } = $props();
   let {
@@ -8,10 +9,14 @@
     races,
     athletes,
     completedByWorkoutId,
+    comparisonByWorkoutId,
+    comparisonErrorsByWorkoutId,
     nrOfPages,
     currentPage,
+    athleteId,
     isCoach,
     isAthlete,
+    scope,
     loadError
   } = $derived(data);
 
@@ -108,6 +113,60 @@
   function formatNum(val, decimals = 1) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return '-';
     return Number(val).toFixed(decimals);
+  }
+
+  function workoutStateLabel(state) {
+    if (state === 'GPX_REQUIRED') return 'GPX_REQUIRED · GPX ausstehend';
+    if (state === 'COMPLETED_WITH_GPX') return 'COMPLETED_WITH_GPX · Mit GPX abgeschlossen';
+    if (state === 'COMPLETED') return 'Abgeschlossen';
+    if (state === 'ASSIGNED') return 'Zugewiesen';
+    if (state === 'PLANNED') return 'Geplant';
+    return state || 'Unbekannt';
+  }
+
+  function workoutStateClass(state) {
+    if (state === 'COMPLETED' || state === 'COMPLETED_WITH_GPX') return 'bg-success';
+    if (state === 'ASSIGNED') return 'bg-info text-dark';
+    return 'bg-warning text-dark';
+  }
+
+  function canUploadGpx(workout) {
+    return scope === 'OWN' && (
+      isAthlete ||
+      workout.createdByAthlete ||
+      workout.assignedTo === currentUserEmail
+    );
+  }
+
+  function assignedAthleteName(workout) {
+    const athlete = athletes.find((item) => item.id === workout.athleteId);
+    return workout.athleteName || athlete?.name || athlete?.email || workout.athleteEmail || workout.assignedTo || 'Athlet';
+  }
+
+  function comparisonMetric(comparison, field, decimals, unit) {
+    if (!comparison) return null;
+    const title = field[0].toUpperCase() + field.slice(1);
+    const planned = comparison.planned?.[field] ?? comparison[`planned${title}`];
+    const actual = comparison.actual?.[field] ?? comparison[`actual${title}`];
+    const deltaAliases = {
+      distanceKm: ['distanceDeltaKm', 'deltaDistanceKm'],
+      durationMinutes: ['durationDeltaMinutes', 'deltaDurationMinutes'],
+      elevationGainMeters: ['elevationDeltaMeters', 'deltaElevationMeters']
+    };
+    const delta = comparison.deltas?.[field] ??
+      comparison[`${field}Delta`] ??
+      comparison[`${field}Delta${unit}`] ??
+      deltaAliases[field]?.map((key) => comparison[key]).find((value) => value != null);
+    if (planned == null && actual == null && delta == null) return null;
+    const formattedDelta = delta == null ? '-' : `${Number(delta) > 0 ? '+' : ''}${formatNum(delta, decimals)} ${unit}`;
+    return `Soll ${formatNum(planned, decimals)} / Ist ${formatNum(actual, decimals)} ${unit} · Δ ${formattedDelta}`;
+  }
+
+  function guardedResult(handler) {
+    return guardedEnhance(async ({ result, update }) => {
+      await update();
+      await handler(result);
+    });
   }
 
   function openCompleteModal(workout) {
@@ -223,8 +282,46 @@
   });
 </script>
 
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h2 mb-1">{isCoach && scope === 'ATHLETES' ? 'Athleten-Einheiten' : 'Meine Einheiten'}</h1>
+    <p class="text-muted mb-0">
+      {isCoach && scope === 'ATHLETES'
+        ? 'Einheiten von Athleten mit aktiver Coaching-Verbindung.'
+        : 'Deine eigenen geplanten und absolvierten Einheiten.'}
+    </p>
+  </div>
+  {#if isCoach}
+    <div class="btn-group" role="group" aria-label="Einheitenbereich">
+      <a href="/workouts?scope=OWN" class="btn {scope === 'OWN' ? 'btn-primary' : 'btn-outline-primary'}">Eigene Workouts</a>
+      <a href="/workouts?scope=ATHLETES" class="btn {scope === 'ATHLETES' ? 'btn-primary' : 'btn-outline-primary'}">Athleten-Workouts</a>
+    </div>
+  {/if}
+</div>
+
+{#if isCoach && scope === 'ATHLETES' && athletes.length > 0}
+  <form method="GET" action="/workouts" class="row g-2 align-items-end mb-4">
+    <input type="hidden" name="scope" value="ATHLETES" />
+    <div class="col-sm-8 col-md-5">
+      <label for="athleteFilter" class="form-label">Athlet filtern</label>
+      <select id="athleteFilter" name="athleteId" class="form-select" value={athleteId}>
+        <option value="">Alle verbundenen Athleten</option>
+        {#each athletes as athlete}
+          <option value={athlete.id}>{athlete.name || athlete.email || 'Name nicht angegeben'}</option>
+        {/each}
+      </select>
+    </div>
+    <div class="col-auto">
+      <button type="submit" class="btn btn-outline-primary">Filtern</button>
+    </div>
+  </form>
+{/if}
+
 {#if loadError}
-  <div class="alert alert-warning" role="alert">{loadError}</div>
+  <div class="alert alert-warning d-flex justify-content-between align-items-center gap-2" role="alert">
+    <span>{loadError}</span>
+    <a class="btn btn-sm btn-outline-warning" href={`/workouts?scope=${scope}&pageNumber=${currentPage}`}>Erneut laden</a>
+  </div>
 {/if}
 
 {#if form?.success && form?.message}
@@ -241,16 +338,16 @@
   </div>
 {/if}
 
-{#if isCoach}
+{#if isCoach && scope === 'ATHLETES'}
   <div class="row">
     <div class="col-lg-10 col-xl-8 mb-4">
       <div class="card shadow-sm border-primary">
         <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
-          <h2 class="h5 mb-0">Coach-Planer: Workout planen &amp; Athlet zuweisen (Mockup 03)</h2>
-          <span class="badge bg-light text-primary">Coach / Admin</span>
+          <h2 class="h5 mb-0">Einheit für einen verbundenen Athleten planen</h2>
+          <span class="badge bg-light text-primary">Coach</span>
         </div>
         <div class="card-body p-3 p-md-4">
-          <form method="POST" action="?/createWorkout">
+          <form method="POST" action="?/createWorkout" use:enhance={preventDuplicateSubmit}>
             <div class="row">
               <div class="col-md-6 mb-3">
                 <label for="athleteId" class="form-label fw-semibold">Athlet zuweisen <span class="text-danger">*</span></label>
@@ -268,15 +365,10 @@
                     {/each}
                   </select>
                 {:else}
-                  <input
-                    type="text"
-                    class="form-control"
-                    id="athleteId"
-                    name="athleteId"
-                    placeholder="z. B. 6ad72ceaefdac68d61369a7e"
-                    bind:value={coachAthleteId}
-                    required
-                  />
+                  <div class="alert alert-info mb-0" role="status">
+                    Es sind noch keine verbundenen Athleten vorhanden. Verwalte Anfragen unter
+                    <a href="/coaching">Coaching-Anfragen</a>.
+                  </div>
                 {/if}
                 <div class="form-text">Weist die geplante Einheit direkt dem gewählten Athleten zu.</div>
               </div>
@@ -369,7 +461,7 @@
               </select>
             </div>
 
-            <button type="submit" class="btn btn-primary px-4">
+            <button type="submit" class="btn btn-primary px-4" disabled={athletes.length === 0} data-loading-text="Wird geplant...">
               Workout planen &amp; zuweisen
             </button>
           </form>
@@ -384,9 +476,9 @@
 {#if isAthlete || user}
   <div class="row">
     <div class="col-md-8 mb-4">
-      <h2>Create My Workout</h2>
+      <h2 class="h4">Eigene Einheit erstellen</h2>
 
-      <form method="POST" action="?/createMyWorkout">
+      <form method="POST" action="?/createMyWorkout" use:enhance={preventDuplicateSubmit}>
         <div class="row">
           <div class="col-md-6 mb-3">
             <label for="myTitle" class="form-label">Titel</label>
@@ -472,7 +564,7 @@
           </select>
         </div>
 
-        <button type="submit" class="btn btn-primary">Save My Workout</button>
+        <button type="submit" class="btn btn-primary" data-loading-text="Wird gespeichert...">Einheit speichern</button>
       </form>
     </div>
   </div>
@@ -482,7 +574,7 @@
 
 <div class="row">
   <div class="col-12">
-    <h2>All Workouts</h2>
+    <h2 class="h4">{scope === 'ATHLETES' ? 'Einheiten deiner Athleten' : 'Deine eigenen Einheiten'}</h2>
 
     <div class="table-responsive">
       <table class="table table-striped table-hover mt-3 align-middle">
@@ -491,8 +583,8 @@
             <th>Titel / Sportart</th>
             <th>Datum &amp; Race</th>
             <th>Soll (km / min)</th>
-            <th>Status &amp; Assigned</th>
-            <th>Durchgeführte Einheit (Ist &amp; GPX)</th>
+            <th>Status &amp; Zuordnung</th>
+            <th>Ist &amp; Soll-Ist-Vergleich</th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -501,6 +593,7 @@
             {#each workouts as workout}
               {@const completed = completedByWorkoutId?.[workout.id]}
               {@const raceLabel = resolveRaceLabel(workout.raceId)}
+              {@const comparison = comparisonByWorkoutId?.[workout.id]}
               <tr>
                 <td>
                   <strong>{workout.title || workout.sportType}</strong>
@@ -524,15 +617,12 @@
                   {/if}
                 </td>
                 <td>
-                  {#if workout.workoutState === 'COMPLETED'}
-                    <span class="badge bg-success">{workout.workoutState}</span>
-                  {:else if workout.workoutState === 'ASSIGNED'}
-                    <span class="badge bg-info text-dark">{workout.workoutState}</span>
-                  {:else}
-                    <span class="badge bg-warning text-dark">{workout.workoutState}</span>
-                  {/if}
+                  <span class="badge {workoutStateClass(workout.workoutState)}">{workoutStateLabel(workout.workoutState)}</span>
                   {#if workout.assignedTo}
                     <br /><small class="text-muted">{workout.assignedTo}</small>
+                  {/if}
+                  {#if scope === 'ATHLETES'}
+                    <br /><small class="text-muted">Athlet: {assignedAthleteName(workout)}</small>
                   {/if}
                 </td>
                 <td>
@@ -561,15 +651,34 @@
                       {/if}
                     </div>
                   {:else}
-                    <span class="text-muted small">Noch nicht durchgeführt</span>
+                    <span class="text-muted small">
+                      {workout.workoutState === 'GPX_REQUIRED' ? 'GPX-Track für den Soll-Ist-Vergleich ausstehend.' : 'Noch nicht durchgeführt'}
+                    </span>
+                  {/if}
+                  {#if comparison}
+                    <div class="small border-top mt-2 pt-2" aria-label="Soll-Ist-Vergleich">
+                      <strong>Soll-Ist-Vergleich</strong>
+                      {#if comparisonMetric(comparison, 'distanceKm', 1, 'km')}
+                        <div>Distanz: {comparisonMetric(comparison, 'distanceKm', 1, 'km')}</div>
+                      {/if}
+                      {#if comparisonMetric(comparison, 'durationMinutes', 0, 'min')}
+                        <div>Zeit: {comparisonMetric(comparison, 'durationMinutes', 0, 'min')}</div>
+                      {/if}
+                      {#if comparisonMetric(comparison, 'elevationGainMeters', 0, 'm')}
+                        <div>Höhenmeter: {comparisonMetric(comparison, 'elevationGainMeters', 0, 'm')}</div>
+                      {/if}
+                      <div>Status: {comparison.complianceStatus || comparison.status || workoutStateLabel(workout.workoutState)}</div>
+                    </div>
+                  {:else if comparisonErrorsByWorkoutId?.[workout.id]}
+                    <div class="small text-warning mt-2" role="status">{comparisonErrorsByWorkoutId[workout.id]}</div>
                   {/if}
                 </td>
                 <td>
                   <div class="d-flex flex-wrap gap-1">
                     {#if workout.workoutState === 'PLANNED'}
-                      <form method="POST" action="?/assignToMe" style="display: inline;">
+                      <form method="POST" action="?/assignToMe" style="display: inline;" use:enhance={preventDuplicateSubmit}>
                         <input type="hidden" name="workoutId" value={workout.id} />
-                        <button type="submit" class="btn btn-sm btn-outline-primary">Assign to me</button>
+                        <button type="submit" class="btn btn-sm btn-outline-primary" data-loading-text="Wird zugewiesen...">Mir zuweisen</button>
                       </form>
                     {:else if workout.workoutState === 'ASSIGNED' && workout.assignedTo === currentUserEmail}
                       <button
@@ -577,17 +686,17 @@
                         class="btn btn-sm btn-success"
                         onclick={() => openCompleteModal(workout)}
                       >
-                        Complete Workout
+                        Einheit abschliessen
                       </button>
                     {/if}
 
-                    {#if user}
+                    {#if canUploadGpx(workout)}
                       <button
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
                         onclick={() => openGpxModal(workout)}
                       >
-                        GPX Upload
+                        GPX hochladen
                       </button>
                     {/if}
 
@@ -633,7 +742,7 @@
             {/each}
           {:else}
             <tr>
-              <td colspan="6" class="text-muted">Keine Workouts vorhanden oder Backend nicht verbunden.</td>
+              <td colspan="6" class="text-muted">Keine Einheiten in diesem Bereich vorhanden.</td>
             </tr>
           {/if}
         </tbody>
@@ -645,7 +754,7 @@
         <ul class="pagination">
           {#each Array(nrOfPages) as _, i}
             <li class="page-item" class:active={currentPage === i + 1}>
-              <a class="page-link" href="/workouts?pageNumber={i + 1}">{i + 1}</a>
+              <a class="page-link" href="/workouts?scope={scope}&pageNumber={i + 1}">{i + 1}</a>
             </li>
           {/each}
         </ul>
@@ -679,17 +788,13 @@
         <form
           method="POST"
           action="?/completeMyWorkout"
-          use:enhance={() => {
-            completeError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeCompleteModal();
-              } else if (result.type === 'failure') {
-                completeError = result.data?.message || 'Abschliessen fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeCompleteModal();
+            } else if (result.type === 'failure') {
+              completeError = result.data?.message || 'Abschliessen fehlgeschlagen.';
+            }
+          }, () => (completeError = ''))}
         >
           <div class="modal-body">
             {#if completeError}
@@ -777,7 +882,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeCompleteModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-success" disabled={!isFeedbackValid}>
+            <button type="submit" class="btn btn-success" disabled={!isFeedbackValid} data-loading-text="Wird gespeichert...">
               Abschliessen &amp; Feedback senden
             </button>
           </div>
@@ -813,17 +918,13 @@
           method="POST"
           action="?/uploadGpx"
           enctype="multipart/form-data"
-          use:enhance={() => {
-            gpxError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeGpxModal();
-              } else if (result.type === 'failure') {
-                gpxError = result.data?.message || 'GPX-Upload fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeGpxModal();
+            } else if (result.type === 'failure') {
+              gpxError = result.data?.message || 'GPX-Upload fehlgeschlagen.';
+            }
+          }, () => (gpxError = ''))}
         >
           <div class="modal-body">
             {#if gpxError}
@@ -910,7 +1011,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeGpxModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-primary" disabled={!gpxFile}>
+            <button type="submit" class="btn btn-primary" disabled={!gpxFile} data-loading-text="Wird analysiert...">
               GPX analysieren &amp; speichern
             </button>
           </div>
@@ -943,17 +1044,13 @@
         <form
           method="POST"
           action="?/updateWorkout"
-          use:enhance={() => {
-            editWorkoutError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeEditWorkoutModal();
-              } else if (result.type === 'failure') {
-                editWorkoutError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeEditWorkoutModal();
+            } else if (result.type === 'failure') {
+              editWorkoutError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
+            }
+          }, () => (editWorkoutError = ''))}
         >
           <div class="modal-body">
             {#if editWorkoutError}
@@ -1064,7 +1161,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeEditWorkoutModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-primary">Änderungen speichern</button>
+            <button type="submit" class="btn btn-primary" data-loading-text="Wird gespeichert...">Änderungen speichern</button>
           </div>
         </form>
       </div>
@@ -1095,17 +1192,13 @@
         <form
           method="POST"
           action="?/deleteWorkout"
-          use:enhance={() => {
-            deleteWorkoutError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeDeleteWorkoutModal();
-              } else if (result.type === 'failure') {
-                deleteWorkoutError = result.data?.message || 'Löschen fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeDeleteWorkoutModal();
+            } else if (result.type === 'failure') {
+              deleteWorkoutError = result.data?.message || 'Löschen fehlgeschlagen.';
+            }
+          }, () => (deleteWorkoutError = ''))}
         >
           <div class="modal-body">
             {#if deleteWorkoutError}
@@ -1125,7 +1218,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeDeleteWorkoutModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-danger">Endgültig löschen</button>
+            <button type="submit" class="btn btn-danger" data-loading-text="Wird gelöscht...">Endgültig löschen</button>
           </div>
         </form>
       </div>
@@ -1156,17 +1249,13 @@
         <form
           method="POST"
           action="?/updateCompletedWorkout"
-          use:enhance={() => {
-            editCompletedError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeEditCompletedModal();
-              } else if (result.type === 'failure') {
-                editCompletedError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeEditCompletedModal();
+            } else if (result.type === 'failure') {
+              editCompletedError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
+            }
+          }, () => (editCompletedError = ''))}
         >
           <div class="modal-body">
             {#if editCompletedError}
@@ -1249,7 +1338,7 @@
 
             {#if isCoach}
               <div class="mb-3">
-                <label for="editCompStatus" class="form-label">Status (Coach/Admin)</label>
+                <label for="editCompStatus" class="form-label">Status (Coach)</label>
                 <select
                   id="editCompStatus"
                   name="status"
@@ -1281,7 +1370,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeEditCompletedModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-primary">Feedback speichern</button>
+            <button type="submit" class="btn btn-primary" data-loading-text="Wird gespeichert...">Feedback speichern</button>
           </div>
         </form>
       </div>
@@ -1312,17 +1401,13 @@
         <form
           method="POST"
           action="?/deleteCompletedWorkout"
-          use:enhance={() => {
-            deleteCompletedError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeDeleteCompletedModal();
-              } else if (result.type === 'failure') {
-                deleteCompletedError = result.data?.message || 'Löschen fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeDeleteCompletedModal();
+            } else if (result.type === 'failure') {
+              deleteCompletedError = result.data?.message || 'Löschen fehlgeschlagen.';
+            }
+          }, () => (deleteCompletedError = ''))}
         >
           <div class="modal-body">
             {#if deleteCompletedError}
@@ -1342,7 +1427,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeDeleteCompletedModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-danger">Ist-Einheit löschen</button>
+            <button type="submit" class="btn btn-danger" data-loading-text="Wird gelöscht...">Ist-Einheit löschen</button>
           </div>
         </form>
       </div>

@@ -4,6 +4,12 @@
 
   let { data, children } = $props();
   let { user, isAuthenticated, isCoach } = $derived(data);
+  let displayName = $derived(
+    user?.name ||
+      [user?.given_name, user?.family_name].filter(Boolean).join(' ') ||
+      user?.email ||
+      'Konto'
+  );
 </script>
 
 <svelte:head>
@@ -31,33 +37,36 @@
             <a class="nav-link" href="/dashboard">Dashboard</a>
           </li>
           <li class="nav-item">
-            <a class="nav-link" href="/workouts">Workouts</a>
+            <a class="nav-link" href="/workouts">Einheiten</a>
           </li>
           <li class="nav-item">
-            <a class="nav-link" href="/races">Races</a>
+            <a class="nav-link" href="/races">Wettkämpfe</a>
           </li>
           <li class="nav-item">
-            <a class="nav-link" href="/chat">AI Chat</a>
+            <a class="nav-link" href="/chat">AI-Chat</a>
           </li>
           {#if isCoach}
             <li class="nav-item">
-              <a class="nav-link" href="/athletes">Athletes</a>
+              <a class="nav-link" href="/athletes">Meine Athleten</a>
             </li>
           {/if}
           <li class="nav-item">
-            <a class="nav-link" href="/account">Account</a>
+            <a class="nav-link" href="/coaching">Coaching-Anfragen</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="/account">Konto</a>
           </li>
         {/if}
       </ul>
       <div class="d-flex">
         {#if isAuthenticated}
-          <span class="navbar-text me-2">{user.name}</span>
+          <span class="navbar-text me-2">{displayName}</span>
           <form method="POST" action="/logout" style="display: inline;">
-            <button type="submit" class="btn btn-primary">Log Out</button>
+            <button type="submit" class="btn btn-primary">Abmelden</button>
           </form>
         {:else}
-          <a href="/login" class="btn btn-primary me-2">Login</a>
-          <a href="/signup" class="btn btn-outline-primary">Sign Up</a>
+          <a href="/login" class="btn btn-primary me-2">Anmelden</a>
+          <a href="/signup" class="btn btn-outline-primary">Registrieren</a>
         {/if}
       </div>
     </div>

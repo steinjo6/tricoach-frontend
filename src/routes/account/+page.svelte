@@ -1,29 +1,53 @@
 <script>
+    import { getAllowedRoles } from '#lib/roles.js';
+
     let { data } = $props();
     let user = $derived(data.user);
     let isAuthenticated = $derived(data.isAuthenticated);
+    let displayName = $derived(
+        user?.name ||
+            [user?.given_name, user?.family_name].filter(Boolean).join(' ') ||
+            user?.nickname ||
+            user?.email ||
+            'Name nicht angegeben'
+    );
+    let roles = $derived(getAllowedRoles(user));
 </script>
 
-<div class="container mt-4">
-    <h1>Account Details</h1>
+<div class="container py-4">
+    <div class="row justify-content-center">
+        <div class="col-lg-8">
+            <div class="card shadow-sm">
+                <div class="card-body p-4">
+                    <h1 class="h2 mb-4">Mein Konto</h1>
 
-    {#if isAuthenticated}
-        {#if user.picture}
-            <p>
-                <img src={user.picture} alt="Profile" class="rounded" width="80" />
-            </p>
-        {/if}
-        <p><b>Name:</b> {user.name}</p>
-        <p><b>Nickname:</b> {user.nickname}</p>
-        <p><b>First Name:</b> {user.given_name}</p>
-        <p><b>Last Name:</b> {user.family_name}</p>
-        <p><b>Email:</b> {user.email}</p>
-
-        <!-- Show roles only if user has at least one role -->
-        {#if user.user_roles && user.user_roles.length > 0}
-            <p><b>Roles:</b> {user.user_roles}</p>
-        {/if}
-    {:else}
-        <p>Not logged in</p>
-    {/if}
+                    {#if isAuthenticated}
+                        {#if user.picture}
+                            <p><img src={user.picture} alt="Profilbild" class="rounded-circle mb-3" width="80" height="80" /></p>
+                        {/if}
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Name</dt>
+                            <dd class="col-sm-8">{displayName}</dd>
+                            <dt class="col-sm-4">Vorname</dt>
+                            <dd class="col-sm-8">{user.given_name || 'Nicht angegeben'}</dd>
+                            <dt class="col-sm-4">Nachname</dt>
+                            <dd class="col-sm-8">{user.family_name || 'Nicht angegeben'}</dd>
+                            <dt class="col-sm-4">E-Mail</dt>
+                            <dd class="col-sm-8">{user.email || 'Nicht angegeben'}</dd>
+                            <dt class="col-sm-4">Rolle</dt>
+                            <dd class="col-sm-8">
+                                {#if roles.length > 0}
+                                    {roles.map((role) => role === 'COACH' ? 'Coach' : 'Athlete').join(', ')}
+                                {:else}
+                                    Noch keine Rolle verfügbar
+                                {/if}
+                            </dd>
+                        </dl>
+                    {:else}
+                        <p class="mb-0">Du bist nicht angemeldet.</p>
+                    {/if}
+                </div>
+            </div>
+        </div>
+    </div>
 </div>

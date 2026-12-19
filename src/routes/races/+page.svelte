@@ -1,5 +1,6 @@
 <script>
   import { enhance } from '$app/forms';
+  import { guardedEnhance } from '#lib/form-submit.js';
 
   let { data, form } = $props();
   let { races, athletes, nrOfPages, currentPage, athleteFilter, isCoach, loadError } = $derived(data);
@@ -91,6 +92,13 @@
   function closeDeleteModal() {
     deletingRace = null;
     deleteError = '';
+  }
+
+  function guardedResult(handler, beforeSubmit) {
+    return guardedEnhance(async ({ result, update }) => {
+      await update();
+      await handler(result);
+    }, beforeSubmit);
   }
 </script>
 
@@ -225,17 +233,13 @@
         <form
           method="POST"
           action="?/createRace"
-          use:enhance={() => {
-            createError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeCreateModal();
-              } else if (result.type === 'failure') {
-                createError = result.data?.message || 'Speichern fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeCreateModal();
+            } else if (result.type === 'failure') {
+              createError = result.data?.message || 'Speichern fehlgeschlagen.';
+            }
+          }, () => (createError = ''))}
         >
           <div class="modal-body">
             {#if createError}
@@ -321,7 +325,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeCreateModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-primary">Zielwettkampf speichern</button>
+            <button type="submit" class="btn btn-primary" data-loading-text="Wird gespeichert...">Zielwettkampf speichern</button>
           </div>
         </form>
       </div>
@@ -347,17 +351,13 @@
         <form
           method="POST"
           action="?/updateRace"
-          use:enhance={() => {
-            editError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeEditModal();
-              } else if (result.type === 'failure') {
-                editError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeEditModal();
+            } else if (result.type === 'failure') {
+              editError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
+            }
+          }, () => (editError = ''))}
         >
           <div class="modal-body">
             {#if editError}
@@ -438,7 +438,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeEditModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-primary">Änderungen speichern</button>
+            <button type="submit" class="btn btn-primary" data-loading-text="Wird gespeichert...">Änderungen speichern</button>
           </div>
         </form>
       </div>
@@ -464,17 +464,13 @@
         <form
           method="POST"
           action="?/deleteRace"
-          use:enhance={() => {
-            deleteError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeDeleteModal();
-              } else if (result.type === 'failure') {
-                deleteError = result.data?.message || 'Löschen fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeDeleteModal();
+            } else if (result.type === 'failure') {
+              deleteError = result.data?.message || 'Löschen fehlgeschlagen.';
+            }
+          }, () => (deleteError = ''))}
         >
           <div class="modal-body">
             {#if deleteError}
@@ -494,7 +490,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeDeleteModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-danger">Endgültig löschen</button>
+            <button type="submit" class="btn btn-danger" data-loading-text="Wird gelöscht...">Endgültig löschen</button>
           </div>
         </form>
       </div>

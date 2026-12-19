@@ -119,12 +119,58 @@ describe('auth.service test suite', () => {
 		try {
 			await assert.rejects(
 				async () => {
-					await auth.signup('existing@example.com', 'Pass123!', 'First', 'Last', cookies);
+					await auth.signup('existing@example.com', 'Pass123!', 'First', 'Last', 'ATHLETE', cookies);
 				},
 				{ message: 'User already exists' }
 			);
 		} finally {
 			auth.httpClient = origClient;
+		}
+	});
+
+	test('registers the selected role with the backend after authentication', async () => {
+		const cookies = createMockCookies();
+		const originalClient = auth.httpClient;
+		const originalApiFetch = auth.apiFetch;
+		auth.httpClient = mock.fn(async (options) => {
+			if (options.url.includes('/dbconnections/signup')) return { data: {} };
+			if (options.url.includes('/oauth/token')) {
+				return { data: { id_token: 'id-token', access_token: 'access-token' } };
+			}
+			if (options.url.includes('/oauth/userinfo')) {
+				return { data: { email: 'athlete@example.com' } };
+			}
+			throw new Error(`Unexpected URL: ${options.url}`);
+		});
+		auth.apiFetch = mock.fn(async (url, options) => {
+			assert.match(url, /\/api\/user\/register$/);
+			assert.equal(options.method, 'POST');
+			assert.equal(options.headers.Authorization, 'Bearer id-token');
+			assert.deepEqual(JSON.parse(options.body), { role: 'ATHLETE' });
+			return new Response(null, { status: 201 });
+		});
+
+		try {
+			const result = await auth.signup('athlete@example.com', 'Pass123!', 'Athlete', '', 'ATHLETE', cookies);
+			assert.deepEqual(result, { success: true });
+			assert.equal(auth.apiFetch.mock.calls.length, 1);
+		} finally {
+			auth.httpClient = originalClient;
+			auth.apiFetch = originalApiFetch;
+		}
+	});
+
+	test('does not send unsupported roles to Auth0 or the backend', async () => {
+		const originalClient = auth.httpClient;
+		auth.httpClient = mock.fn();
+		try {
+			await assert.rejects(
+				auth.signup('user@example.com', 'Pass123!', null, null, 'ADMIN', createMockCookies()),
+				{ status: 400 }
+			);
+			assert.equal(auth.httpClient.mock.calls.length, 0);
+		} finally {
+			auth.httpClient = originalClient;
 		}
 	});
 });

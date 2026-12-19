@@ -141,6 +141,22 @@ function formatLocalDate(date) {
 	return `${y}-${m}-${d}`;
 }
 
+export function getWeekDateRange(referenceDate = new Date(), offsetWeeks = 0) {
+	const current = new Date(referenceDate);
+	current.setHours(12, 0, 0, 0);
+	const dayOfWeek = current.getDay();
+	const daysToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+	const fromDate = new Date(current);
+	fromDate.setDate(current.getDate() + daysToMonday + offsetWeeks * 7);
+	const toDate = new Date(fromDate);
+	toDate.setDate(fromDate.getDate() + 6);
+
+	return {
+		from: formatLocalDate(fromDate),
+		to: formatLocalDate(toDate)
+	};
+}
+
 /**
  * Groups scheduled workouts by day of the current week (Monday to Sunday).
  * @param {Array<object>} workouts

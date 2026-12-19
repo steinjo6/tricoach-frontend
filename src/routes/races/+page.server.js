@@ -94,7 +94,7 @@ export const actions = {
 			return fail(400, {
 				action: 'createRace',
 				success: false,
-				message: 'Als Coach/Admin bitte einen Athleten auswählen.'
+				message: 'Bitte wähle als Coach einen verbundenen Athleten aus.'
 			});
 		}
 

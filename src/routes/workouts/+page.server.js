@@ -3,8 +3,23 @@ import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
 
 export async function load({ url, fetch, cookies, locals }) {
 	const token = cookies.get('jwt_token');
+	const requestedScope = url.searchParams.get('scope')?.toUpperCase();
+	const scope = locals.isCoach && requestedScope === 'ATHLETES' ? 'ATHLETES' : 'OWN';
 	const currentPage = Math.max(1, parseInt(url.searchParams.get('pageNumber') || '1', 10) || 1);
 	const pageSize = Math.max(1, parseInt(url.searchParams.get('pageSize') || '4', 10) || 4);
+	const params = new URLSearchParams({
+		pageSize: String(pageSize),
+		pageNumber: String(currentPage),
+		scope
+	});
+	const from = url.searchParams.get('from');
+	const to = url.searchParams.get('to');
+	const athleteId = url.searchParams.get('athleteId')?.trim();
+	if (/^\d{4}-\d{2}-\d{2}$/.test(from || '') && /^\d{4}-\d{2}-\d{2}$/.test(to || '')) {
+		params.set('from', from);
+		params.set('to', to);
+	}
+	if (scope === 'ATHLETES' && athleteId) params.set('athleteId', athleteId);
 
 	const baseUrl = getApiBaseUrl();
 	const headers = { Authorization: `Bearer ${token}` };
@@ -14,11 +29,13 @@ export async function load({ url, fetch, cookies, locals }) {
 	let races = [];
 	let athletes = [];
 	let completedByWorkoutId = {};
+	let comparisonByWorkoutId = {};
+	let comparisonErrorsByWorkoutId = {};
 	let loadError = null;
 
 	try {
 		const workoutReq = fetch(
-			`${baseUrl}/api/workout?pageSize=${pageSize}&pageNumber=${currentPage}`,
+			`${baseUrl}/api/workout?${params.toString()}`,
 			{ headers }
 		);
 		const racesReq = fetch(`${baseUrl}/api/race?pageNumber=1&pageSize=100`, { headers });
@@ -38,7 +55,7 @@ export async function load({ url, fetch, cookies, locals }) {
 
 		if (workoutRes.ok) {
 			const data = await workoutRes.json();
-			workouts = data.content || [];
+			workouts = Array.isArray(data?.content) ? data.content : [];
 			nrOfPages = data.totalPages || 0;
 		} else {
 			loadError = await extractApiErrorMessage(workoutRes, 'Workouts konnten nicht geladen werden');
@@ -46,12 +63,12 @@ export async function load({ url, fetch, cookies, locals }) {
 
 		if (racesRes.ok) {
 			const raceData = await racesRes.json();
-			races = raceData.content || [];
+			races = Array.isArray(raceData?.content) ? raceData.content : [];
 		}
 
 		if (completedRes.ok) {
 			const completedData = await completedRes.json();
-			const list = completedData.content || [];
+			const list = Array.isArray(completedData?.content) ? completedData.content : [];
 			for (const item of list) {
 				if (item?.workoutId) {
 					completedByWorkoutId[item.workoutId] = item;
@@ -59,12 +76,38 @@ export async function load({ url, fetch, cookies, locals }) {
 			}
 		}
 
+		const comparisons = await Promise.all(
+			workouts
+				.filter((workout) => workout.workoutState === 'COMPLETED_WITH_GPX')
+				.map(async (workout) => {
+					try {
+						const response = await fetch(
+							`${baseUrl}/api/workout/${encodeURIComponent(workout.id)}/comparison`,
+							{ headers }
+						);
+						if (response.ok) return [workout.id, await response.json(), null];
+						return [
+							workout.id,
+							null,
+							await extractApiErrorMessage(response, 'Soll-Ist-Vergleich konnte nicht geladen werden')
+						];
+					} catch (error) {
+						console.warn('[WORKOUTS] Comparison request failed:', error?.message || 'Backend unavailable.');
+						return [workout.id, null, 'Vergleich aktuell nicht verfügbar. Bitte erneut laden.'];
+					}
+				})
+		);
+		for (const [workoutId, comparison, comparisonError] of comparisons) {
+			if (comparison) comparisonByWorkoutId[workoutId] = comparison;
+			if (comparisonError) comparisonErrorsByWorkoutId[workoutId] = comparisonError;
+		}
+
 		if (athletesRes && athletesRes.ok) {
 			const athleteData = await athletesRes.json();
-			athletes = athleteData.content || [];
+			athletes = Array.isArray(athleteData?.content) ? athleteData.content : [];
 		}
 	} catch (error) {
-		console.error('[DEBUG] Fetch-Fehler:', error);
+		console.error('[WORKOUTS] Page data request failed:', error?.message || 'Invalid backend response.');
 		loadError = 'Backend nicht erreichbar.';
 	}
 
@@ -73,9 +116,15 @@ export async function load({ url, fetch, cookies, locals }) {
 		races,
 		athletes,
 		completedByWorkoutId,
+		comparisonByWorkoutId,
+		comparisonErrorsByWorkoutId,
 		nrOfPages,
 		currentPage,
-		loadError
+		loadError,
+		isCoach: Boolean(locals.isCoach),
+		isAthlete: Boolean(locals.isAthlete),
+		scope,
+		athleteId: athleteId || ''
 	};
 }
 
@@ -199,7 +248,7 @@ export const actions = {
 			return fail(403, {
 				action: 'createWorkout',
 				success: false,
-				message: 'Nur Coaches oder Admins dürfen Workouts für Athletes erstellen.'
+				message: 'Nur Coaches dürfen Einheiten für verbundene Athleten planen.'
 			});
 		}
 

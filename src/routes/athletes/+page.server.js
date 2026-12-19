@@ -1,7 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
 
-export async function load({ url, fetch, cookies }) {
+export async function load({ url, fetch, cookies, locals }) {
 	const token = cookies.get('jwt_token');
 	const currentPage = Math.max(1, parseInt(url.searchParams.get('pageNumber') || '1', 10) || 1);
 	const pageSize = Math.max(1, parseInt(url.searchParams.get('pageSize') || '4', 10) || 4);
@@ -36,65 +36,12 @@ export async function load({ url, fetch, cookies }) {
 		athletes,
 		nrOfPages,
 		currentPage,
-		loadError
+		loadError,
+		isCoach: Boolean(locals.isCoach)
 	};
 }
 
 export const actions = {
-	createAthlete: async ({ request, fetch, cookies, locals }) => {
-		if (!locals.isAuthenticated) {
-			return fail(401, { action: 'createAthlete', success: false, message: 'Nicht eingeloggt.' });
-		}
-
-		if (!locals.isCoach) {
-			return fail(403, {
-				action: 'createAthlete',
-				success: false,
-				message: 'Nur Coaches oder Admins dürfen Athletes anlegen.'
-			});
-		}
-
-		const token = cookies.get('jwt_token');
-		const formData = await request.formData();
-
-		const name = formData.get('name')?.toString().trim() || '';
-		const email = formData.get('email')?.toString().trim() || '';
-
-		if (!name || !email) {
-			return fail(400, {
-				action: 'createAthlete',
-				success: false,
-				message: 'Bitte Name und E-Mail angeben.'
-			});
-		}
-
-		try {
-			const response = await fetch(`${getApiBaseUrl()}/api/athlete`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${token}`
-				},
-				body: JSON.stringify({ name, email })
-			});
-
-			if (response.ok) {
-				return {
-					action: 'createAthlete',
-					success: true,
-					message: 'Athlete erfolgreich erfasst!'
-				};
-			}
-			return fail(response.status, {
-				action: 'createAthlete',
-				success: false,
-				message: await extractApiErrorMessage(response, 'Fehler beim Erstellen')
-			});
-		} catch (error) {
-			return fail(500, { action: 'createAthlete', success: false, message: 'Backend nicht erreichbar.' });
-		}
-	},
-
 	updateAthlete: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {
 			return fail(401, { action: 'updateAthlete', success: false, message: 'Nicht eingeloggt.' });
@@ -104,7 +51,7 @@ export const actions = {
 			return fail(403, {
 				action: 'updateAthlete',
 				success: false,
-				message: 'Nur Coaches oder Admins dürfen Athletes bearbeiten.'
+				message: 'Nur Coaches dürfen verbundene Athleten bearbeiten.'
 			});
 		}
 
@@ -162,7 +109,7 @@ export const actions = {
 			return fail(403, {
 				action: 'deleteAthlete',
 				success: false,
-				message: 'Nur Coaches oder Admins dürfen Athletes löschen.'
+				message: 'Nur Coaches dürfen verbundene Athleten löschen.'
 			});
 		}
 

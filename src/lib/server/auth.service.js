@@ -1,4 +1,5 @@
 import axios from "axios";
+import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
 // Load environment variables from .env file for local development
 import { AUTH0_DOMAIN } from '$app/env/private';
 import { AUTH0_CLIENT_ID } from '$app/env/private';
@@ -9,8 +10,16 @@ async function signup(
   password,
   firstName = null,
   lastName = null,
+  role,
   cookies
 ) {
+  if (!['COACH', 'ATHLETE'].includes(String(role).toUpperCase())) {
+    throw Object.assign(new Error('Bitte wähle Coach oder Athlete als Rolle.'), {
+      status: 400,
+      publicMessage: true
+    });
+  }
+
   var options = {
     method: "post",
     url: `https://${AUTH0_DOMAIN}/dbconnections/signup`,
@@ -38,15 +47,26 @@ async function signup(
   }
 
   try {
-    const response = await (auth.httpClient || axios)(options);
+    await (auth.httpClient || axios)(options);
     
-    // wait 2 seconds. Explanation: The user roles are set automatically on signup,
-    // but we have to wait a short amount of time to make sure that the roles are
-    // stored in the database of auth0. Otherwise the roles may not be in the
-    // userinfo object on the first login.
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    return await login(email, password, cookies);
+    await login(email, password, cookies);
+    const response = await auth.apiFetch(`${getApiBaseUrl()}/api/user/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cookies.get('jwt_token')}`
+      },
+      body: JSON.stringify({ role: String(role).toUpperCase() })
+    });
+
+    if (!response.ok) {
+      throw Object.assign(
+        new Error(await extractApiErrorMessage(response, 'Registrierung konnte nicht abgeschlossen werden')),
+        { status: response.status, publicMessage: true }
+      );
+    }
+
+    return { success: true };
   } catch (error) {
     throw error;
   }
@@ -118,6 +138,7 @@ const auth = {
   signup,
   login,
   httpClient: axios,
+  apiFetch: (...args) => globalThis.fetch(...args),
 };
 
 export default auth;
