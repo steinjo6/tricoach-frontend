@@ -48,6 +48,7 @@ describe('api.js test suite', () => {
 			{ status: 404, expected: 'Eintrag wurde nicht gefunden (404).' },
 			{ status: 409, expected: 'Konflikt: Eintrag ist noch verknüpft oder Zustand nicht zulässig (409).' },
 			{ status: 400, expected: 'Ungültige Eingabedaten (400).' },
+			{ status: 503, expected: 'Der Dienst ist vorübergehend nicht verfügbar. Bitte versuche es erneut (503).' },
 			{ status: 500, expected: 'Allgemeiner Serverfehler (500).' }
 		];
 

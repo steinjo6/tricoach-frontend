@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { handle } from './hooks.server.js';
 
 describe('hooks.server.js test suite', () => {
-	const createMockEvent = ({ pathname, jwt_token, user_info, method = 'GET', contentType = '' }) => {
+	const createMockEvent = ({ pathname, jwt_token, user_info, method = 'GET', contentType = '', fetch }) => {
 		const cookies = {
 			get(name) {
 				if (name === 'jwt_token') return jwt_token;
@@ -16,6 +16,7 @@ describe('hooks.server.js test suite', () => {
 			url: { pathname },
 			cookies,
 			locals: {},
+			fetch,
 			request: {
 				method,
 				headers: {
@@ -100,6 +101,37 @@ describe('hooks.server.js test suite', () => {
 			pathname: '/athletes',
 			jwt_token: 'valid.token',
 			user_info: JSON.stringify({ name: 'Coach Jane', user_roles: ['coach'] })
+		});
+
+		test('uses GET /api/user/me when the cookie has only an unsupported role', async () => {
+			const event = createMockEvent({
+				pathname: '/athletes',
+				jwt_token: 'valid.token',
+				user_info: JSON.stringify({ user_roles: ['ADMIN'] }),
+				fetch: async (url, options) => {
+					assert.match(url, /\/api\/user\/me$/);
+					assert.equal(options.headers.Authorization, 'Bearer valid.token');
+					return Response.json({ role: 'COACH', name: 'Coach Jane' });
+				}
+			});
+			const res = await handle({ event, resolve: async () => ({ status: 200 }) });
+			assert.equal(res.status, 200);
+			assert.deepEqual(event.locals.roles, ['COACH']);
+			assert.equal(event.locals.isCoach, true);
+			assert.equal(event.locals.isAthlete, false);
+			assert.equal(event.locals.isAdmin, false);
+		});
+
+		test('supports authenticated accounts without name claims when resolving a role', async () => {
+			const event = createMockEvent({
+				pathname: '/dashboard',
+				jwt_token: 'valid.token',
+				user_info: JSON.stringify({ email: 'athlete@example.test' }),
+				fetch: async () => Response.json({ roles: ['ATHLETE'] })
+			});
+			await handle({ event, resolve: async () => ({ status: 200 }) });
+			assert.equal(event.locals.isAuthenticated, true);
+			assert.equal(event.locals.isAthlete, true);
 		});
 		const resolve = async (evt) => ({ status: 200, evt });
 		const res = await handle({ event, resolve });

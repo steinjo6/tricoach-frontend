@@ -85,7 +85,8 @@ describe('auth routes server actions test suite', () => {
 				['email', 'newuser@tricoach.ch'],
 				['password', 'SecretPass123!'],
 				['firstName', 'Max'],
-				['lastName', 'Muster']
+				['lastName', 'Muster'],
+				['role', 'ATHLETE']
 			]);
 
 			const request = {
@@ -119,7 +120,8 @@ describe('auth routes server actions test suite', () => {
 				['email', 'existing@tricoach.ch'],
 				['password', 'SecretPass123!'],
 				['firstName', 'Max'],
-				['lastName', 'Muster']
+				['lastName', 'Muster'],
+				['role', 'ATHLETE']
 			]);
 
 			const request = {
@@ -129,10 +131,26 @@ describe('auth routes server actions test suite', () => {
 			try {
 				const res = await signupActions.signup({ request, cookies });
 				assert.equal(res.status, 400);
-				assert.equal(res.data.error, 'Signup failed. Please try again.');
+				assert.equal(
+					res.data.error,
+					'Registrierung fehlgeschlagen. Bitte prüfe deine Angaben und versuche es erneut.'
+				);
 			} finally {
 				auth.signup = origSignup;
 			}
+		});
+
+		test('rejects roles outside the coach/athlete contract', async () => {
+			const request = {
+				formData: async () => new Map([
+					['email', 'admin@tricoach.ch'],
+					['password', 'SecretPass123!'],
+					['role', 'ADMIN']
+				])
+			};
+			const result = await signupActions.signup({ request, cookies: createMockCookies() });
+			assert.equal(result.status, 400);
+			assert.match(result.data.error, /Coach oder Athlete/);
 		});
 	});
 });

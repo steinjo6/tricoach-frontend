@@ -1,4 +1,5 @@
-import { getApiBaseUrl } from '#lib/server/api.js';
+import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
+import { getWeekDateRange } from '#lib/ui-helpers.js';
 
 const EMPTY_KPIS = {
 	totalWorkouts: 0,
@@ -16,107 +17,95 @@ const EMPTY_KPIS = {
 
 const EMPTY_WEEKLY_STATS = [];
 
-export async function load({ url, fetch, cookies }) {
-	const token = cookies.get('jwt_token');
-	const onlyMine = url.searchParams.get('onlyMine') === 'true';
-
+export async function load({ url, fetch, cookies, locals }) {
+	const parsedOffset = Number.parseInt(url.searchParams.get('weekOffset') || '0', 10);
+	const weekOffset = Number.isFinite(parsedOffset) ? Math.min(52, Math.max(-52, parsedOffset)) : 0;
+	const { from, to } = getWeekDateRange(new Date(), weekOffset);
+	const scope = locals.isCoach ? 'ATHLETES' : 'OWN';
 	const baseUrl = getApiBaseUrl();
-	const kpisUrl = `${baseUrl}/api/workout/kpis?onlyMine=${onlyMine}`;
-	const weeklyStatsUrl = `${baseUrl}/api/workout/stats/weekly?onlyMine=${onlyMine}`;
+	const headers = { Authorization: `Bearer ${cookies.get('jwt_token')}` };
+	const kpisUrl = `${baseUrl}/api/workout/kpis?onlyMine=true`;
+	const weeklyStatsUrl = `${baseUrl}/api/workout/stats/weekly?onlyMine=true`;
 	const racesUrl = `${baseUrl}/api/race?pageNumber=1&pageSize=100`;
-	const workoutsUrl = `${baseUrl}/api/workout?pageNumber=1&pageSize=100`;
-
-	const headers = {};
-	if (token) {
-		headers.Authorization = `Bearer ${token}`;
-	}
+	const workoutsUrl = `${baseUrl}/api/workout?scope=${scope}&from=${from}&to=${to}&pageNumber=1&pageSize=100`;
+	const athletesUrl = `${baseUrl}/api/athlete?pageNumber=1&pageSize=100`;
 
 	let kpis = EMPTY_KPIS;
 	let weeklyStats = EMPTY_WEEKLY_STATS;
 	let races = [];
 	let workouts = [];
+	let athletes = [];
 	let error = null;
 
 	try {
-		const [kpisRes, weeklyRes, racesRes, workoutsRes] = await Promise.allSettled([
+		const [kpisRes, weeklyRes, racesRes, workoutsRes, athletesRes] = await Promise.allSettled([
 			fetch(kpisUrl, { headers }),
 			fetch(weeklyStatsUrl, { headers }),
 			fetch(racesUrl, { headers }),
-			fetch(workoutsUrl, { headers })
+			fetch(workoutsUrl, { headers }),
+			locals.isCoach ? fetch(athletesUrl, { headers }) : Promise.resolve(null)
 		]);
 
 		if (kpisRes.status === 'fulfilled') {
 			const response = kpisRes.value;
-			if (response.status === 401) {
-				error = 'Bitte melde dich an, um deine eigenen Trainings-KPIs anzuzeigen.';
-			} else if (response.ok) {
-				const text = await response.text();
-				const data = text ? JSON.parse(text) : {};
+			if (response.ok) {
+				const data = await response.json();
 				kpis = {
 					...EMPTY_KPIS,
 					...data,
 					bySportType: Array.isArray(data?.bySportType) ? data.bySportType : []
 				};
 			} else {
-				error = `KPIs konnten nicht geladen werden (${response.status}).`;
+				error = await extractApiErrorMessage(response, 'Trainings-KPIs konnten nicht geladen werden');
 			}
 		} else {
-			console.error('[DEBUG] KPI Fetch-Fehler:', kpisRes.reason);
-			error = 'Backend nicht erreichbar oder Antwort fehlerhaft.';
+			console.error('[DASHBOARD] KPI request failed:', kpisRes.reason?.message || 'Backend unavailable.');
+			error = 'Backend nicht erreichbar. Bitte versuche es erneut.';
 		}
 
-		if (weeklyRes.status === 'fulfilled') {
-			const response = weeklyRes.value;
-			if (response.ok) {
-				const text = await response.text();
-				const data = text ? JSON.parse(text) : [];
-				weeklyStats = Array.isArray(data) ? data : [];
-			} else if (response.status === 401) {
-				if (!error) {
-					error = 'Bitte melde dich an, um deine eigenen Trainings-KPIs anzuzeigen.';
-				}
-			} else {
-				console.warn('[DEBUG] Weekly Stats Fetch-Status:', response.status);
-			}
-		} else {
-			console.error('[DEBUG] Weekly Stats Fetch-Fehler:', weeklyRes.reason);
+		if (weeklyRes.status === 'fulfilled' && weeklyRes.value.ok) {
+			const data = await weeklyRes.value.json();
+			weeklyStats = Array.isArray(data) ? data : [];
+		} else if (weeklyRes.status === 'rejected') {
+			console.warn('[DASHBOARD] Weekly stats request failed:', weeklyRes.reason?.message || 'Backend unavailable.');
 		}
 
-		if (racesRes.status === 'fulfilled') {
-			const response = racesRes.value;
-			if (response.ok) {
-				const text = await response.text();
-				const data = text ? JSON.parse(text) : {};
-				races = Array.isArray(data?.content) ? data.content : [];
-			}
+		if (racesRes.status === 'fulfilled' && racesRes.value.ok) {
+			const data = await racesRes.value.json();
+			races = Array.isArray(data?.content) ? data.content : [];
 		}
 
 		if (workoutsRes.status === 'fulfilled') {
-			const response = workoutsRes.value;
-			if (response.ok) {
-				const text = await response.text();
-				const data = text ? JSON.parse(text) : {};
+			if (workoutsRes.value.ok) {
+				const data = await workoutsRes.value.json();
 				workouts = Array.isArray(data?.content) ? data.content : [];
+			} else if (!error) {
+				error = await extractApiErrorMessage(workoutsRes.value, 'Einheiten konnten nicht geladen werden');
 			}
+		} else {
+			console.error('[DASHBOARD] Workout request failed:', workoutsRes.reason?.message || 'Backend unavailable.');
+			error = error || 'Einheiten konnten nicht geladen werden. Bitte versuche es erneut.';
 		}
 
-		return {
-			kpis,
-			weeklyStats,
-			races,
-			workouts,
-			onlyMine,
-			error
-		};
+		if (locals.isCoach && athletesRes.status === 'fulfilled' && athletesRes.value?.ok) {
+			const data = await athletesRes.value.json();
+			athletes = Array.isArray(data?.content) ? data.content : [];
+		}
 	} catch (err) {
-		console.error('[DEBUG] Dashboard Load-Fehler:', err);
-		return {
-			kpis: EMPTY_KPIS,
-			weeklyStats: EMPTY_WEEKLY_STATS,
-			races: [],
-			workouts: [],
-			onlyMine,
-			error: 'Backend nicht erreichbar oder Antwort fehlerhaft.'
-		};
+		console.error('[DASHBOARD] Load failed:', err?.message || 'Invalid backend response.');
+		error = 'Backend nicht erreichbar oder Antwort fehlerhaft.';
 	}
+
+	return {
+		kpis,
+		weeklyStats,
+		races,
+		workouts,
+		athletes,
+		weekOffset,
+		from,
+		to,
+		isCoach: Boolean(locals.isCoach),
+		error
+	};
 }

@@ -1,8 +1,16 @@
 <script>
   import { enhance } from '$app/forms';
+  import { guardedEnhance } from '#lib/form-submit.js';
 
   let { data, form } = $props();
   let { athletes, nrOfPages, currentPage, isCoach, loadError } = $derived(data);
+
+  function guardedResult(handler, beforeSubmit) {
+    return guardedEnhance(async ({ result, update }) => {
+      await update();
+      await handler(result);
+    }, beforeSubmit);
+  }
 
   let editingAthlete = $state(null);
   let editName = $state('');
@@ -35,8 +43,19 @@
   }
 </script>
 
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h2 mb-1">Meine Athleten</h1>
+    <p class="text-muted mb-0">Hier erscheinen nur Athleten mit aktiver Coaching-Verbindung.</p>
+  </div>
+  <a href="/coaching" class="btn btn-outline-primary">Coaching-Anfragen verwalten</a>
+</div>
+
 {#if loadError}
-  <div class="alert alert-warning" role="alert">{loadError}</div>
+  <div class="alert alert-warning d-flex justify-content-between align-items-center gap-2" role="alert">
+    <span>{loadError}</span>
+    <a class="btn btn-sm btn-outline-warning" href={`/athletes?pageNumber=${currentPage}`}>Erneut laden</a>
+  </div>
 {/if}
 
 {#if form?.success && form?.message}
@@ -49,42 +68,19 @@
   </div>
 {/if}
 
-{#if isCoach}
-  <div class="row">
-    <div class="col-md-6 mb-4">
-      <h2>Create Athlete</h2>
-
-      <form method="POST" action="?/createAthlete">
-        <div class="mb-3">
-          <label for="name" class="form-label">Name</label>
-          <input type="text" class="form-control" id="name" name="name" required />
-        </div>
-
-        <div class="mb-3">
-          <label for="email" class="form-label">E-Mail</label>
-          <input type="email" class="form-control" id="email" name="email" required />
-        </div>
-
-        <button type="submit" class="btn btn-primary">Create Athlete</button>
-      </form>
-    </div>
-  </div>
-
-  <hr />
-{/if}
-
 <div class="row">
   <div class="col-12">
-    <h2>All Athletes</h2>
+    <h2 class="h4">Verbundene Athleten</h2>
 
-    <table class="table table-striped table-hover mt-3 align-middle">
+    <div class="card shadow-sm mt-3">
+      <div class="table-responsive">
+    <table class="table table-striped table-hover mb-0 align-middle">
       <thead>
         <tr>
-          <th>ID</th>
-          <th>Name</th>
+          <th>Athlet</th>
           <th>E-Mail</th>
           {#if isCoach}
-            <th>Actions</th>
+            <th>Aktionen</th>
           {/if}
         </tr>
       </thead>
@@ -92,9 +88,8 @@
         {#if athletes && athletes.length > 0}
           {#each athletes as athlete}
             <tr>
-              <td><code>{athlete.id}</code></td>
-              <td>{athlete.name}</td>
-              <td>{athlete.email}</td>
+              <td>{athlete.name || [athlete.firstName, athlete.lastName].filter(Boolean).join(' ') || athlete.email || 'Name nicht angegeben'}</td>
+              <td>{athlete.email || 'Keine E-Mail angegeben'}</td>
               {#if isCoach}
                 <td>
                   <div class="d-flex gap-1">
@@ -119,11 +114,13 @@
           {/each}
         {:else}
           <tr>
-            <td colspan={isCoach ? 4 : 3} class="text-muted">Keine Athletes vorhanden.</td>
+            <td colspan={isCoach ? 3 : 2} class="text-muted text-center py-4">Noch keine verbundenen Athleten. Verwalte Anfragen unter Coaching-Anfragen.</td>
           </tr>
         {/if}
       </tbody>
     </table>
+      </div>
+    </div>
 
     {#if nrOfPages > 0}
       <nav aria-label="Page navigation">
@@ -157,17 +154,13 @@
         <form
           method="POST"
           action="?/updateAthlete"
-          use:enhance={() => {
-            editError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeEditModal();
-              } else if (result.type === 'failure') {
-                editError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeEditModal();
+            } else if (result.type === 'failure') {
+              editError = result.data?.message || 'Aktualisierung fehlgeschlagen.';
+            }
+          }, () => (editError = ''))}
         >
           <div class="modal-body">
             {#if editError}
@@ -205,7 +198,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeEditModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-primary">Änderungen speichern</button>
+            <button type="submit" class="btn btn-primary" data-loading-text="Wird gespeichert...">Änderungen speichern</button>
           </div>
         </form>
       </div>
@@ -231,17 +224,13 @@
         <form
           method="POST"
           action="?/deleteAthlete"
-          use:enhance={() => {
-            deleteError = '';
-            return async ({ result, update }) => {
-              await update();
-              if (result.type === 'success') {
-                closeDeleteModal();
-              } else if (result.type === 'failure') {
-                deleteError = result.data?.message || 'Löschen fehlgeschlagen.';
-              }
-            };
-          }}
+          use:enhance={guardedResult((result) => {
+            if (result.type === 'success') {
+              closeDeleteModal();
+            } else if (result.type === 'failure') {
+              deleteError = result.data?.message || 'Löschen fehlgeschlagen.';
+            }
+          }, () => (deleteError = ''))}
         >
           <div class="modal-body">
             {#if deleteError}
@@ -261,7 +250,7 @@
             <button type="button" class="btn btn-secondary" onclick={closeDeleteModal}>
               Abbrechen
             </button>
-            <button type="submit" class="btn btn-danger">Endgültig löschen</button>
+            <button type="submit" class="btn btn-danger" data-loading-text="Wird gelöscht...">Endgültig löschen</button>
           </div>
         </form>
       </div>

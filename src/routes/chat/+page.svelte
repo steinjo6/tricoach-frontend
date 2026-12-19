@@ -12,6 +12,7 @@
 	let input = $state('');
 	let loading = $state(false);
 	let errorMessage = $state('');
+	let failedMessage = $state('');
 	let chatContainer = $state(null);
 
 	const suggestions = [
@@ -27,13 +28,13 @@
 		}
 	}
 
-	async function sendMessage(customPrompt = null) {
+	async function sendMessage(customPrompt = null, isRetry = false) {
 		const text = (customPrompt ?? input).trim();
 		if (!text || loading) return;
 
 		errorMessage = '';
-		messages = [...messages, { role: 'user', content: text }];
-		if (!customPrompt) input = '';
+		if (!isRetry) messages = [...messages, { role: 'user', content: text }];
+		if (!customPrompt && !isRetry) input = '';
 		loading = true;
 		await scrollToBottom();
 
@@ -46,12 +47,17 @@
 
 			const data = await res.json();
 			if (!res.ok) {
-				throw new Error(data.message || `Anfrage fehlgeschlagen (${res.status})`);
+				const message = data.message || data.detail || `Anfrage fehlgeschlagen (${res.status})`;
+				const requestError = new Error(message);
+				requestError.retryable = res.status >= 500;
+				throw requestError;
 			}
 
 			messages = [...messages, { role: 'assistant', content: data.reply }];
+			failedMessage = '';
 		} catch (err) {
 			errorMessage = err.message || 'Verbindung zum TriCoach-Backend fehlgeschlagen.';
+			failedMessage = err.retryable || err instanceof TypeError ? text : '';
 		} finally {
 			loading = false;
 			await scrollToBottom();
@@ -143,7 +149,14 @@
 		{#if errorMessage}
 			<div class="alert alert-danger mb-0 rounded-0 border-0 border-top py-2 px-3 d-flex justify-content-between align-items-center" role="alert">
 				<span class="small">⚠️ {errorMessage}</span>
-				<button type="button" class="btn-close btn-sm" aria-label="Close" onclick={() => (errorMessage = '')}></button>
+				<div class="d-flex align-items-center gap-2">
+					{#if failedMessage}
+						<button type="button" class="btn btn-sm btn-outline-danger" disabled={loading} onclick={() => sendMessage(failedMessage, true)}>
+							{loading ? 'Wird erneut versucht...' : 'Erneut versuchen'}
+						</button>
+					{/if}
+					<button type="button" class="btn-close btn-sm" aria-label="Schliessen" onclick={() => (errorMessage = '')}></button>
+				</div>
 			</div>
 		{/if}
 

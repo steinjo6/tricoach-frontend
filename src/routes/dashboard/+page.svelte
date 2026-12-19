@@ -6,14 +6,25 @@
 	let weeklyStats = $derived(data.weeklyStats ?? []);
 	let races = $derived(data.races ?? []);
 	let workouts = $derived(data.workouts ?? []);
-	let onlyMine = $derived(data.onlyMine);
 	let error = $derived(data.error);
+	let isCoach = $derived(data.isCoach);
+	let athletes = $derived(data.athletes ?? []);
 
 	let selectedMetric = $state('distance'); // 'distance' | 'duration' | 'workouts'
 
 	let nextRace = $derived(getNextUpcomingRace(races));
 	let nextRaceCountdown = $derived(nextRace ? calculateRaceCountdown(nextRace.raceDate) : null);
-	let currentWeekDays = $derived(getWorkoutsForWeek(workouts));
+	let currentWeekDays = $derived(getWorkoutsForWeek(workouts, new Date(`${data.from}T12:00:00`)));
+
+	function weekHref(offset) {
+		return `/dashboard?weekOffset=${data.weekOffset + offset}`;
+	}
+
+	function athleteName(workout) {
+		if (!isCoach) return null;
+		const athlete = athletes.find((item) => item.id === workout.athleteId);
+		return workout.athleteName || athlete?.name || athlete?.email || workout.athleteEmail || workout.assignedTo || 'Athlet';
+	}
 
 	function formatNumber(value, decimals = 1) {
 		if (value === null || value === undefined || Number.isNaN(Number(value))) {
@@ -64,41 +75,29 @@
 <div class="container py-4">
 	<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
 		<div>
-			<h1 class="h2 mb-1">Training Dashboard</h1>
+			<h1 class="h2 mb-1">Trainings-Dashboard</h1>
 			<p class="text-muted mb-0">
-				{onlyMine
-					? 'Auswertung deiner eigenen Workouts und Belastungswerte'
-					: 'Gesamtübersicht aller Workouts im System'}
+				{isCoach
+					? 'Wochenplan für Athleten mit aktiver Coaching-Verbindung; Kennzahlen für dein eigenes Training.'
+					: 'Auswertung deiner eigenen Einheiten und Trainingswerte.'}
 			</p>
 		</div>
 
 		<div class="d-flex flex-wrap align-items-center gap-2">
-			<div class="btn-group" role="group" aria-label="KPI scope filter">
-				<a
-					href="/dashboard?onlyMine=false"
-					class="btn {!onlyMine ? 'btn-primary' : 'btn-outline-primary'}"
-				>
-					Alle Workouts
-				</a>
-				<a
-					href="/dashboard?onlyMine=true"
-					class="btn {onlyMine ? 'btn-primary' : 'btn-outline-primary'}"
-				>
-					Nur meine
-				</a>
-			</div>
-
-			<a href="/workouts" class="btn btn-outline-secondary">Zu den Workouts</a>
+			<a href="/workouts?scope=OWN" class="btn btn-outline-secondary">Meine Einheiten</a>
+			{#if isCoach}
+				<a href="/workouts?scope=ATHLETES" class="btn btn-outline-primary">Athleten-Einheiten</a>
+			{/if}
 		</div>
 	</div>
 
 	{#if error}
-		<div class="alert alert-warning" role="alert">
+		<div class="alert alert-warning d-flex justify-content-between align-items-center gap-2" role="alert">
 			{error}
+			<a class="btn btn-sm btn-outline-warning" href={weekHref(0)}>Erneut laden</a>
 		</div>
 	{/if}
 
-	<!-- Mockup 01: Race Countdown Banner / Card -->
 	<div class="card shadow-sm mb-4 border-primary">
 		<div class="card-body p-3 p-md-4">
 			<div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
@@ -135,14 +134,16 @@
 		</div>
 	</div>
 
-	<!-- Mockup 01: Wochenübersicht geplanter Einheiten (scheduledDate) -->
 	<div class="card shadow-sm mb-4">
 		<div class="card-header bg-transparent d-flex justify-content-between align-items-center py-3">
 			<div>
-				<h2 class="h5 mb-0">Geplante Einheiten dieser Woche</h2>
-				<small class="text-muted">Wochenübersicht basierend auf <code>scheduledDate</code></small>
+				<h2 class="h5 mb-1">Geplante Einheiten der Woche</h2>
+				<small class="text-muted">{data.from} bis {data.to}</small>
 			</div>
-			<a href="/workouts" class="btn btn-sm btn-primary">+ Einheit planen</a>
+			<div class="btn-group btn-group-sm" aria-label="Wochennavigation">
+				<a href={weekHref(-1)} class="btn btn-outline-secondary" aria-label="Vorherige Woche">← Vorherige</a>
+				<a href={weekHref(1)} class="btn btn-outline-secondary" aria-label="Nächste Woche">Nächste →</a>
+			</div>
 		</div>
 		<div class="card-body p-2 p-md-3">
 			<div class="row g-2 g-md-3">
@@ -166,8 +167,16 @@
 											<div class="fw-semibold text-truncate" title={wo.title || wo.sportType}>
 												{wo.title || wo.sportType}
 											</div>
+											{#if isCoach}
+												<div class="text-muted" style="font-size: 0.7rem;">Athlet: {athleteName(wo)}</div>
+											{/if}
 											{#if wo.distanceKm}
 												<div class="text-muted" style="font-size: 0.7rem;">{formatNumber(wo.distanceKm)} km</div>
+											{/if}
+											{#if wo.workoutState === 'GPX_REQUIRED'}
+												<span class="badge text-bg-warning mt-1">GPX ausstehend</span>
+											{:else if wo.workoutState === 'COMPLETED_WITH_GPX'}
+												<span class="badge text-bg-success mt-1">GPX abgeschlossen</span>
 											{/if}
 										</div>
 									{/each}

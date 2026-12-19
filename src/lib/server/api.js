@@ -42,5 +42,6 @@ export async function extractApiErrorMessage(response, fallbackMessage) {
 	if (status === 404) return 'Eintrag wurde nicht gefunden (404).';
 	if (status === 409) return 'Konflikt: Eintrag ist noch verknüpft oder Zustand nicht zulässig (409).';
 	if (status === 400) return 'Ungültige Eingabedaten (400).';
+	if (status === 503) return 'Der Dienst ist vorübergehend nicht verfügbar. Bitte versuche es erneut (503).';
 	return fallbackMessage ? `${fallbackMessage} (${status}).` : `Anfrage fehlgeschlagen (${status}).`;
 }

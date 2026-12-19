@@ -1,0 +1,165 @@
+import { createServer } from 'node:http';
+
+const state = {
+	gpxUploaded: false,
+	requestStatus: 'PENDING',
+	chatAttempts: 0,
+	logs: []
+};
+
+function respond(response, status, body) {
+	const payload = body == null ? '' : JSON.stringify(body);
+	response.writeHead(status, {
+		'Content-Type': 'application/json; charset=utf-8',
+		...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {})
+	});
+	response.end(payload);
+}
+
+async function readJson(request) {
+	const chunks = [];
+	for await (const chunk of request) chunks.push(chunk);
+	if (chunks.length === 0) return {};
+	return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+const server = createServer(async (request, response) => {
+	const url = new URL(request.url, 'http://127.0.0.1:4010');
+	if (url.pathname === '/health') return respond(response, 200, { status: 'UP' });
+	if (url.pathname === '/__reset' && request.method === 'POST') {
+		state.gpxUploaded = false;
+		state.requestStatus = 'PENDING';
+		state.chatAttempts = 0;
+		state.logs = [];
+		return respond(response, 200, { status: 'reset' });
+	}
+	if (url.pathname === '/__logs') return respond(response, 200, state.logs);
+
+	let status = 200;
+	try {
+		if (url.pathname === '/api/user/me') {
+			return respond(response, 200, { role: 'ATHLETE' });
+		}
+		if (url.pathname === '/api/user/register' && request.method === 'POST') {
+			await readJson(request);
+			status = 201;
+			return respond(response, status, { status: 'registered' });
+		}
+		if (url.pathname === '/api/workout/kpis') {
+			return respond(response, 200, {
+				totalWorkouts: 1,
+				completedWorkouts: state.gpxUploaded ? 1 : 0,
+				totalPlannedDistanceKm: 10,
+				totalActualDistanceKm: state.gpxUploaded ? 10.4 : 0,
+				totalPlannedDurationMinutes: 60,
+				totalActualDurationMinutes: state.gpxUploaded ? 63 : 0,
+				totalElevationGainMeters: state.gpxUploaded ? 115 : 0,
+				bySportType: []
+			});
+		}
+		if (url.pathname === '/api/workout/stats/weekly') return respond(response, 200, []);
+		if (url.pathname === '/api/race') return respond(response, 200, { content: [], totalPages: 0 });
+		if (url.pathname === '/api/athlete') {
+			return respond(response, 200, {
+				content: [{ id: 'athlete-1', name: 'Jamie Athlete', email: 'jamie@example.test' }],
+				totalPages: 1
+			});
+		}
+		if (url.pathname === '/api/workout' && request.method === 'GET') {
+			const scheduledDate = url.searchParams.get('from') || new Date().toISOString().slice(0, 10);
+			const workout = {
+				id: 'own-workout',
+				title: 'Geplanter Dauerlauf',
+				sportType: 'RUN',
+				distanceKm: 10,
+				durationMinutes: 60,
+				scheduledDate,
+				athleteId: 'athlete-1',
+				athleteName: 'Jamie Athlete',
+				assignedTo: 'athlete@example.test',
+				workoutState: state.gpxUploaded ? 'COMPLETED_WITH_GPX' : 'GPX_REQUIRED'
+			};
+			return respond(response, 200, { content: [workout], totalPages: 1 });
+		}
+		if (url.pathname === '/api/completedworkout') {
+			return respond(response, 200, {
+				content: state.gpxUploaded
+					? [{
+							id: 'completed-1',
+							workoutId: 'own-workout',
+							status: 'RECORDED',
+							actualDistanceKm: 10.4,
+							actualDurationMinutes: 63,
+							elevationGainMeters: 115
+						}]
+					: []
+			});
+		}
+		if (url.pathname === '/api/workout/own-workout/comparison') {
+			return respond(response, 200, {
+				planned: { distanceKm: 10, durationMinutes: 60, elevationGainMeters: 100 },
+				actual: { distanceKm: 10.4, durationMinutes: 63, elevationGainMeters: 115 },
+				deltas: { distanceKm: 0.4, durationMinutes: 3, elevationGainMeters: 15 },
+				complianceStatus: 'COMPLIANT'
+			});
+		}
+		if (url.pathname === '/api/workout/own-workout/gpx' && request.method === 'POST') {
+			state.gpxUploaded = true;
+			status = 201;
+			return respond(response, status, { workoutState: 'COMPLETED_WITH_GPX' });
+		}
+		if (url.pathname === '/api/coaching/requests' && request.method === 'GET') {
+			const requestedStatus = url.searchParams.get('status');
+			const requests = state.requestStatus === 'WITHDRAWN' ||
+				(requestedStatus && requestedStatus !== 'ALL' && requestedStatus !== state.requestStatus)
+				? []
+				: [{
+						id: 'request-1',
+						status: state.requestStatus,
+						coachName: 'Casey Coach',
+						coachEmail: 'casey@example.test',
+						athleteName: 'Jamie Athlete',
+						athleteEmail: 'jamie@example.test',
+						createdAt: '2026-01-15T12:00:00Z'
+					}];
+			return respond(response, 200, requests);
+		}
+		if (url.pathname === '/api/coaching/requests' && request.method === 'POST') {
+			await readJson(request);
+			state.requestStatus = 'PENDING';
+			status = 201;
+			return respond(response, status, { id: 'request-1', status: state.requestStatus });
+		}
+		if (url.pathname === '/api/coaching/requests/request-1/accept' && request.method === 'POST') {
+			state.requestStatus = 'ACCEPTED';
+			status = 204;
+			return respond(response, status);
+		}
+		if (url.pathname === '/api/coaching/requests/request-1/decline' && request.method === 'POST') {
+			state.requestStatus = 'DECLINED';
+			status = 204;
+			return respond(response, status);
+		}
+		if (url.pathname === '/api/coaching/requests/request-1' && request.method === 'DELETE') {
+			state.requestStatus = 'WITHDRAWN';
+			status = 204;
+			return respond(response, status);
+		}
+		if (url.pathname === '/api/chat' && request.method === 'POST') {
+			await readJson(request);
+			state.chatAttempts += 1;
+			if (state.chatAttempts === 1) {
+				status = 503;
+				return respond(response, status, { detail: 'Chat-Balance momentan nicht verfügbar.' });
+			}
+			return respond(response, 200, { reply: 'Der erneute Versuch war erfolgreich.' });
+		}
+
+		status = 404;
+		return respond(response, status, { detail: `Mock-Endpoint nicht definiert: ${request.method} ${url.pathname}` });
+	} finally {
+		state.logs.push({ method: request.method, path: `${url.pathname}${url.search}`, status });
+	}
+});
+
+server.listen(4010, '127.0.0.1');
