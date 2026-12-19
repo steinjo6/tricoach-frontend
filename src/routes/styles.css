@@ -1,4 +1,94 @@
-/* In dieser Datei können globale Styles definiert werden */
+/* Globale Styles: Marke, mobile Robustheit, Druckansicht */
+:root {
+    --tc-blue: #0284c7;
+    --tc-green: #16a34a;
+    --tc-ink: #0f172a;
+}
+
+html,
+body {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+body {
+    color: var(--tc-ink);
+    background: #f8fafc;
+}
+
 h1 {
-    color: orangered;
+    color: var(--tc-ink);
+}
+
+.brand-accent {
+    background: linear-gradient(90deg, var(--tc-blue), var(--tc-green));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.brand-logo {
+    min-width: 0;
+}
+
+.app-navbar .nav-link.active {
+    font-weight: 600;
+    color: var(--tc-blue);
+    border-bottom: 2px solid var(--tc-blue);
+}
+
+.app-navbar .navbar-brand {
+    margin-right: 0.5rem;
+}
+
+.app-content img,
+.app-content svg {
+    max-width: 100%;
+}
+
+.app-content .table-responsive,
+.app-content pre {
+    max-width: 100%;
+}
+
+.hero-card {
+    border: 0;
+    border-radius: 1.25rem;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+}
+
+.hero-panel {
+    background: linear-gradient(135deg, #0c4a6e 0%, #0284c7 55%, #16a34a 120%);
+    color: #fff;
+}
+
+@media (max-width: 575.98px) {
+    .app-content {
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
+
+    .btn-group {
+        flex-wrap: wrap;
+    }
+}
+
+@media print {
+    .no-print,
+    nav,
+    .modal {
+        display: none !important;
+    }
+
+    body {
+        background: #fff;
+    }
+
+    .print-only {
+        display: block !important;
+    }
+}
+
+.print-only {
+    display: none;
 }

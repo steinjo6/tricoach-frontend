@@ -1,5 +1,8 @@
 import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
+import { loadCompletedByWorkoutId, loadComparisons } from '#lib/server/workout-loaders.js';
+import { getMonthRange } from '#lib/calendar.js';
 import { getWeekDateRange } from '#lib/ui-helpers.js';
+import { actions as workoutActions } from '../workouts/+page.server.js';
 
 const EMPTY_KPIS = {
 	totalWorkouts: 0,
@@ -17,10 +20,15 @@ const EMPTY_KPIS = {
 
 const EMPTY_WEEKLY_STATS = [];
 
+// Kalender-Modal: dieselben Mutationen wie unter /workouts (inkl. Rollen- und Scope-Prüfung dort)
+export const actions = workoutActions;
+
 export async function load({ url, fetch, cookies, locals }) {
+	const view = url.searchParams.get('view') === 'month' ? 'month' : 'week';
 	const parsedOffset = Number.parseInt(url.searchParams.get('weekOffset') || '0', 10);
 	const weekOffset = Number.isFinite(parsedOffset) ? Math.min(52, Math.max(-52, parsedOffset)) : 0;
-	const { from, to } = getWeekDateRange(new Date(), weekOffset);
+	const monthRange = getMonthRange(url.searchParams.get('month'));
+	const { from, to } = view === 'month' ? { from: monthRange.from, to: monthRange.to } : getWeekDateRange(new Date(), weekOffset);
 	const scope = locals.isCoach ? 'ATHLETES' : 'OWN';
 	const baseUrl = getApiBaseUrl();
 	const headers = { Authorization: `Bearer ${cookies.get('jwt_token')}` };
@@ -35,16 +43,22 @@ export async function load({ url, fetch, cookies, locals }) {
 	let races = [];
 	let workouts = [];
 	let athletes = [];
+	let completedByWorkoutId = {};
+	let comparisonByWorkoutId = {};
+	let comparisonErrorsByWorkoutId = {};
 	let error = null;
 
 	try {
-		const [kpisRes, weeklyRes, racesRes, workoutsRes, athletesRes] = await Promise.allSettled([
+		const [kpisRes, weeklyRes, racesRes, workoutsRes, athletesRes, completed] = await Promise.allSettled([
 			fetch(kpisUrl, { headers }),
 			fetch(weeklyStatsUrl, { headers }),
 			fetch(racesUrl, { headers }),
 			fetch(workoutsUrl, { headers }),
-			locals.isCoach ? fetch(athletesUrl, { headers }) : Promise.resolve(null)
+			locals.isCoach ? fetch(athletesUrl, { headers }) : Promise.resolve(null),
+			loadCompletedByWorkoutId({ fetch, headers, baseUrl })
 		]);
+
+		if (completed.status === 'fulfilled') completedByWorkoutId = completed.value;
 
 		if (kpisRes.status === 'fulfilled') {
 			const response = kpisRes.value;
@@ -91,21 +105,29 @@ export async function load({ url, fetch, cookies, locals }) {
 			const data = await athletesRes.value.json();
 			athletes = Array.isArray(data?.content) ? data.content : [];
 		}
+
+		({ comparisonByWorkoutId, comparisonErrorsByWorkoutId } = await loadComparisons({ fetch, headers, workouts, baseUrl }));
 	} catch (err) {
 		console.error('[DASHBOARD] Load failed:', err?.message || 'Invalid backend response.');
 		error = 'Backend nicht erreichbar oder Antwort fehlerhaft.';
 	}
 
 	return {
+		view,
 		kpis,
 		weeklyStats,
 		races,
 		workouts,
 		athletes,
+		completedByWorkoutId,
+		comparisonByWorkoutId,
+		comparisonErrorsByWorkoutId,
 		weekOffset,
+		monthRange,
 		from,
 		to,
 		isCoach: Boolean(locals.isCoach),
+		isAthlete: Boolean(locals.isAthlete),
 		error
 	};
 }

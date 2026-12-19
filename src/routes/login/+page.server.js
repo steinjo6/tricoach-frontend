@@ -13,7 +13,7 @@ export const actions = {
     } catch (error) {
       console.error('Login error:', error?.message || 'Authentication failed');
       return fail(400, {
-        error: 'Login failed. Please check your credentials.'
+        error: 'Anmeldung fehlgeschlagen. Bitte prüfe E-Mail und Passwort.'
       });
     }
     

@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 const state = {
 	gpxUploaded: false,
 	requestStatus: 'PENDING',
+	requestsSent: 0,
 	chatAttempts: 0,
 	logs: []
 };
@@ -29,6 +30,7 @@ const server = createServer(async (request, response) => {
 	if (url.pathname === '/__reset' && request.method === 'POST') {
 		state.gpxUploaded = false;
 		state.requestStatus = 'PENDING';
+		state.requestsSent = 0;
 		state.chatAttempts = 0;
 		state.logs = [];
 		return respond(response, 200, { status: 'reset' });
@@ -66,7 +68,11 @@ const server = createServer(async (request, response) => {
 			});
 		}
 		if (url.pathname === '/api/workout' && request.method === 'GET') {
-			const scheduledDate = url.searchParams.get('from') || new Date().toISOString().slice(0, 10);
+			const today = new Date().toISOString().slice(0, 10);
+			const from = url.searchParams.get('from');
+			const to = url.searchParams.get('to');
+			// heute, falls im angefragten Zeitraum, sonst der erste Tag des Zeitraums
+			const scheduledDate = from && to && (today < from || today > to) ? from : today;
 			const workout = {
 				id: 'own-workout',
 				title: 'Geplanter Dauerlauf',
@@ -81,6 +87,11 @@ const server = createServer(async (request, response) => {
 			};
 			return respond(response, 200, { content: [workout], totalPages: 1 });
 		}
+		if (url.pathname === '/api/completedworkout/completed-1' && request.method === 'DELETE') {
+			state.gpxUploaded = false;
+			return respond(response, 200, 'DELETED');
+		}
+		if (url.pathname === '/api/proposal') return respond(response, 200, []);
 		if (url.pathname === '/api/completedworkout') {
 			return respond(response, 200, {
 				content: state.gpxUploaded
@@ -90,7 +101,9 @@ const server = createServer(async (request, response) => {
 							status: 'RECORDED',
 							actualDistanceKm: 10.4,
 							actualDurationMinutes: 63,
-							elevationGainMeters: 115
+								elevationGainMeters: 115,
+								averagePaceMinPerKm: 6.06,
+								rpe: 6
 						}]
 					: []
 			});
@@ -125,17 +138,32 @@ const server = createServer(async (request, response) => {
 			return respond(response, 200, requests);
 		}
 		if (url.pathname === '/api/coaching/requests' && request.method === 'POST') {
-			await readJson(request);
+			const body = await readJson(request);
+			const target = body.athleteEmail || body.coachEmail || '';
+			if (target === 'taken@example.test') {
+				status = 409;
+				return respond(response, status, { title: 'Conflict', detail: 'Der Athlet wird bereits von dir betreut.' });
+			}
+			if (target === 'forbidden@example.test') {
+				status = 403;
+				return respond(response, status, { title: 'Forbidden', detail: 'Nur Coaches dürfen Coaching-Anfragen senden.' });
+			}
+			if (target === 'unknown@example.test') {
+				status = 404;
+				return respond(response, status, { title: 'Not Found', detail: 'Athlet nicht gefunden.' });
+			}
+			state.requestsSent += 1;
 			state.requestStatus = 'PENDING';
-			status = 201;
+			// zweite identische Anfrage: idempotent, keine neue Anfrage (wie das Backend)
+			status = state.requestsSent > 1 ? 200 : 201;
 			return respond(response, status, { id: 'request-1', status: state.requestStatus });
 		}
-		if (url.pathname === '/api/coaching/requests/request-1/accept' && request.method === 'POST') {
+		if (url.pathname === '/api/coaching/requests/request-1/accept' && request.method === 'PUT') {
 			state.requestStatus = 'ACCEPTED';
 			status = 204;
 			return respond(response, status);
 		}
-		if (url.pathname === '/api/coaching/requests/request-1/decline' && request.method === 'POST') {
+		if (url.pathname === '/api/coaching/requests/request-1/decline' && request.method === 'PUT') {
 			state.requestStatus = 'DECLINED';
 			status = 204;
 			return respond(response, status);

@@ -68,7 +68,7 @@ describe('auth routes server actions test suite', () => {
 			try {
 				const res = await loginActions.default({ request, cookies });
 				assert.equal(res.status, 400);
-				assert.equal(res.data.error, 'Login failed. Please check your credentials.');
+				assert.equal(res.data.error, 'Anmeldung fehlgeschlagen. Bitte prüfe E-Mail und Passwort.');
 			} finally {
 				auth.login = origLogin;
 			}
@@ -135,6 +135,34 @@ describe('auth routes server actions test suite', () => {
 					res.data.error,
 					'Registrierung fehlgeschlagen. Bitte prüfe deine Angaben und versuche es erneut.'
 				);
+			} finally {
+				auth.signup = origSignup;
+			}
+		});
+
+		test('requires first and last name on the server and never calls Auth0 without them', async () => {
+			const origSignup = auth.signup;
+			auth.signup = mock.fn(async () => ({ success: true }));
+			try {
+				for (const [firstName, lastName, field] of [['', 'Muster', 'firstName'], ['Max', '   ', 'lastName']]) {
+					const result = await signupActions.signup({
+						request: {
+							formData: async () => new Map([
+								['email', 'new@tricoach.ch'],
+								['password', 'SecretPass123!'],
+								['firstName', firstName],
+								['lastName', lastName],
+								['role', 'COACH']
+							])
+						},
+						cookies: createMockCookies()
+					});
+					assert.equal(result.status, 400);
+					assert.ok(result.data.fieldErrors[field]);
+					assert.equal(result.data.values.email, 'new@tricoach.ch');
+					assert.equal('password' in result.data.values, false);
+				}
+				assert.equal(auth.signup.mock.calls.length, 0);
 			} finally {
 				auth.signup = origSignup;
 			}

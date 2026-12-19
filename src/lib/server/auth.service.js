@@ -20,6 +20,15 @@ async function signup(
     });
   }
 
+  const givenName = String(firstName ?? '').trim();
+  const familyName = String(lastName ?? '').trim();
+  if (!givenName || !familyName) {
+    throw Object.assign(new Error('Bitte Vorname und Nachname angeben.'), {
+      status: 400,
+      publicMessage: true
+    });
+  }
+
   var options = {
     method: "post",
     url: `https://${AUTH0_DOMAIN}/dbconnections/signup`,
@@ -28,6 +37,9 @@ async function signup(
       email: email,
       password: password,
       connection: "Username-Password-Authentication",
+      given_name: givenName,
+      family_name: familyName,
+      name: `${givenName} ${familyName}`,
       // you can set any of these properties as well if needed
       // username: "johndoe", // if not provided, email will be used as username for login. if provided, username has to be validated (must not already exist)
       // given_name: "John",
@@ -37,14 +49,6 @@ async function signup(
       // picture: "http://example.org/jdoe.png",
     },
   };
-
-  if (firstName && firstName.length > 0) {
-    options.data.given_name = firstName;
-  }
-
-  if (lastName && lastName.length > 0) {
-    options.data.family_name = lastName;
-  }
 
   try {
     await (auth.httpClient || axios)(options);
@@ -56,7 +60,7 @@ async function signup(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cookies.get('jwt_token')}`
       },
-      body: JSON.stringify({ role: String(role).toUpperCase() })
+      body: JSON.stringify({ role: String(role).toUpperCase(), name: `${givenName} ${familyName}` })
     });
 
     if (!response.ok) {
