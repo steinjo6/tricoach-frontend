@@ -10,7 +10,7 @@ describe('workouts page server', () => {
 		const fetch = mock.fn(async (url) => {
 			const target = String(url);
 			if (target.includes('/api/workout?')) {
-				workoutListUrl = target;
+				workoutListUrl ||= target;
 				return Response.json({
 					content: [{ id: 'workout-1', workoutState: 'COMPLETED_WITH_GPX' }],
 					totalPages: 1
@@ -118,4 +118,109 @@ describe('workouts page server', () => {
 		assert.equal(result.status, 404);
 		assert.equal(result.data.message, 'Einheit wurde nicht gefunden.');
 	});
-});
+
+	test('rejects wrong, oversized and broken GPX files before calling the backend', async () => {
+		const fetch = mock.fn();
+		const upload = (file) =>
+			actions.uploadGpx({
+				request: { formData: async () => new Map([['workoutId', 'workout-1'], ['file', file]]) },
+				fetch,
+				cookies,
+				locals: { isAuthenticated: true }
+			});
+
+		const wrongType = await upload(new File(['hello'], 'photo.png', { type: 'image/png' }));
+		assert.equal(wrongType.status, 400);
+		assert.match(wrongType.data.message, /Falsche Datei/);
+
+		const broken = await upload(new File(['<gpx><trk></gpx>'], 'broken.gpx', { type: 'application/gpx+xml' }));
+		assert.equal(broken.status, 400);
+		assert.match(broken.data.message, /fehlerhaftes XML/);
+
+		const huge = new File(['<gpx/>'], 'huge.gpx', { type: 'application/gpx+xml' });
+		Object.defineProperty(huge, 'size', { value: 16 * 1024 * 1024 });
+		const tooLarge = await upload(huge);
+		assert.equal(tooLarge.status, 413);
+		assert.match(tooLarge.data.message, /zu gross/);
+
+		assert.equal(fetch.mock.calls.length, 0);
+	});
+
+	test('maps a backend 413 or invalid GPX ProblemDetail to a readable upload error', async () => {
+		const file = new File(['<gpx/>'], 'track.gpx', { type: 'application/gpx+xml' });
+		const run = (response) =>
+			actions.uploadGpx({
+				request: { formData: async () => new Map([['workoutId', 'w'], ['file', file]]) },
+				fetch: async () => response,
+				cookies,
+				locals: { isAuthenticated: true }
+			});
+		const tooLarge = await run(new Response('', { status: 413 }));
+		assert.match(tooLarge.data.message, /zu gross/);
+		const invalid = await run(new Response(JSON.stringify({ detail: 'Ungültige GPX-Datei.' }), { status: 400 }));
+		assert.equal(invalid.data.message, 'Ungültige GPX-Datei.');
+	});
+
+	test('calculates the performance board from own workouts and completed data', async () => {
+		const today = new Date().toISOString().slice(0, 10);
+		const fetch = async (url) => {
+			const target = String(url);
+			if (target.includes('/api/workout?') && target.includes('pageSize=100')) {
+				return Response.json({ content: [{ id: 'w1', scheduledDate: today, workoutState: 'COMPLETED' }] });
+			}
+			if (target.includes('/api/completedworkout')) {
+				return Response.json({ content: [{ id: 'c1', workoutId: 'w1', actualDurationMinutes: 60, rpe: 7 }] });
+			}
+			return Response.json({ content: [] });
+		};
+		const result = await load({ url: new URL('http://localhost/workouts'), fetch, cookies, locals: { isCoach: false, isAthlete: true } });
+		assert.equal(result.performance.available, true);
+		assert.equal(result.performance.entryCount, 1);
+		assert.equal(result.performance.series.length, 42);
+		assert.ok(result.performance.current.ctl > 0);
+		assert.ok(Math.abs(result.performance.current.tsb - (result.performance.current.ctl - result.performance.current.atl)) < 1e-9);
+		assert.equal(result.performance.trend.hasHeartRate, false);
+	});
+
+	test('keeps the page usable when performance data cannot be loaded and parses planning drafts', async () => {
+		const fetch = async (url) =>
+			String(url).includes('pageSize=100') && String(url).includes('/api/workout?')
+				? new Response(JSON.stringify({ detail: 'Datenbankzugriff fehlgeschlagen.' }), { status: 503 })
+				: Response.json({ content: [] });
+		const result = await load({
+			url: new URL('http://localhost/workouts?draftTitle=Lauf&draftSport=BIKE&draftDuration=90'),
+			fetch,
+			cookies,
+			locals: { isCoach: false, isAthlete: true }
+		});
+		assert.equal(result.performance.available, false);
+		assert.equal(result.performance.error, 'Datenbankzugriff fehlgeschlagen.');
+		assert.equal(result.draft.title, 'Lauf');
+		assert.equal(result.draft.sportType, 'BIKE');
+		assert.equal(result.draft.durationMinutes, 90);
+	});
+
+	test('deletes a completed workout through the backend and reports 404 and 409 details', async () => {
+		const ok = await actions.deleteCompletedWorkout({
+			request: { formData: async () => new Map([['completedId', 'c/1']]) },
+			fetch: async (url, options) => {
+				assert.match(url, /\/api\/completedworkout\/c%2F1$/);
+				assert.equal(options.method, 'DELETE');
+				return Response.json('DELETED');
+			},
+			cookies,
+			locals: { isAuthenticated: true }
+		});
+		assert.equal(ok.success, true);
+
+		for (const status of [404, 409]) {
+			const failure = await actions.deleteCompletedWorkout({
+				request: { formData: async () => new Map([['completedId', 'c1']]) },
+				fetch: async () => new Response(JSON.stringify({ detail: `Fehler ${status}` }), { status }),
+				cookies,
+				locals: { isAuthenticated: true }
+			});
+			assert.equal(failure.status, status);
+			assert.equal(failure.data.message, `Fehler ${status}`);
+		}
+	});});

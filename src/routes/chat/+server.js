@@ -1,46 +1,61 @@
-import { json, error } from '@sveltejs/kit';
+import { json } from '@sveltejs/kit';
 import { getBackendUrl } from '#lib/server/config.js';
-import { extractApiErrorMessage } from '#lib/server/api.js';
+import { readProblem } from '#lib/server/api.js';
+
+const BACKEND_TIMEOUT_MS = 55_000;
+
+/** Einheitlicher Fehler-Body für den Chat-Client: Nutzer-Text plus Diagnosefelder. */
+function problem(status, message, extra = {}) {
+	return json(
+		{ message, status, title: extra.title ?? null, detail: extra.detail ?? message, timestamp: new Date().toISOString() },
+		{ status }
+	);
+}
 
 /** @type {import('./$types').RequestHandler} */
 export async function POST({ request, cookies, fetch }) {
 	const token = cookies.get('jwt_token');
 	if (!token) {
-		throw error(401, 'Nicht authentifiziert. Bitte zuerst über Auth0 einloggen.');
+		return problem(401, 'Nicht authentifiziert. Bitte zuerst über Auth0 einloggen.');
 	}
 
 	let payload;
 	try {
 		payload = await request.json();
 	} catch {
-		throw error(400, 'Ungültige Chat-Anfrage. Bitte versuche es erneut.');
+		return problem(400, 'Ungültige Chat-Anfrage. Bitte versuche es erneut.');
 	}
 
 	const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
 	if (!message) {
-		throw error(400, 'Die Nachricht darf nicht leer sein.');
+		return problem(400, 'Die Nachricht darf nicht leer sein.');
 	}
 
-	const backendUrl = getBackendUrl();
 	let backendResponse;
 	try {
-		backendResponse = await fetch(`${backendUrl}/api/chat`, {
+		backendResponse = await fetch(`${getBackendUrl()}/api/chat`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
 				Authorization: `Bearer ${token}`
 			},
-			body: JSON.stringify({ message })
+			body: JSON.stringify({ message }),
+			signal: AbortSignal.timeout(BACKEND_TIMEOUT_MS)
 		});
-	} catch {
-		throw error(503, 'Der Chat-Dienst ist vorübergehend nicht erreichbar. Bitte versuche es erneut.');
+	} catch (error) {
+		if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+			return problem(504, 'Der KI-Dienst hat nicht rechtzeitig geantwortet (Timeout). Bitte erneut versuchen.', {
+				title: 'Gateway Timeout'
+			});
+		}
+		return problem(503, 'Der Chat-Dienst ist vorübergehend nicht erreichbar. Bitte versuche es erneut.', {
+			title: 'Service Unavailable'
+		});
 	}
 
 	if (!backendResponse.ok) {
-		throw error(
-			backendResponse.status,
-			await extractApiErrorMessage(backendResponse, 'Der Chat konnte nicht antworten')
-		);
+		const failure = await readProblem(backendResponse, 'Der Chat konnte nicht antworten');
+		return problem(backendResponse.status, failure.message, { title: failure.title, detail: failure.detail ?? failure.message });
 	}
 
 	const rawText = await backendResponse.text();

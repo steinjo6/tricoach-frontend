@@ -1,5 +1,39 @@
 import { fail } from '@sveltejs/kit';
 import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
+import { toIsoDate } from '#lib/calendar.js';
+import { checkGpxXml, validateGpxFile } from '#lib/gpx.js';
+import { buildIntensityTrend, buildLoadEntries, calculateLoadSeries } from '#lib/performance.js';
+import { parseWorkoutDraft } from '#lib/workout-view.js';
+
+const PERFORMANCE_DAYS = 42;
+const PERFORMANCE_HISTORY_DAYS = 180;
+
+async function loadPerformance({ fetch, headers, baseUrl, completedByWorkoutId, today = new Date() }) {
+	const to = toIsoDate(today);
+	const start = new Date(today);
+	start.setDate(start.getDate() - PERFORMANCE_HISTORY_DAYS);
+	const params = new URLSearchParams({ scope: 'OWN', from: toIsoDate(start), to, pageNumber: '1', pageSize: '100' });
+	try {
+		const response = await fetch(`${baseUrl}/api/workout?${params}`, { headers });
+		if (!response.ok) return { available: false, error: await extractApiErrorMessage(response, 'Performance-Daten konnten nicht geladen werden') };
+		const data = await response.json();
+		const workouts = Array.isArray(data?.content) ? data.content : [];
+		const entries = buildLoadEntries(workouts, completedByWorkoutId);
+		const series = calculateLoadSeries(entries, { endDate: today, days: PERFORMANCE_DAYS });
+		const last = series.at(-1) ?? null;
+		return {
+			available: true,
+			error: null,
+			entryCount: entries.length,
+			series,
+			current: last ? { ctl: last.ctl, atl: last.atl, tsb: last.tsb } : null,
+			trend: buildIntensityTrend(entries)
+		};
+	} catch (error) {
+		console.warn('[WORKOUTS] Performance request failed:', error?.message || 'Backend unavailable.');
+		return { available: false, error: 'Performance-Daten sind momentan nicht verfügbar.' };
+	}
+}
 
 export async function load({ url, fetch, cookies, locals }) {
 	const token = cookies.get('jwt_token');
@@ -32,6 +66,7 @@ export async function load({ url, fetch, cookies, locals }) {
 	let comparisonByWorkoutId = {};
 	let comparisonErrorsByWorkoutId = {};
 	let loadError = null;
+	let performance = { available: false, error: null };
 
 	try {
 		const workoutReq = fetch(
@@ -106,12 +141,16 @@ export async function load({ url, fetch, cookies, locals }) {
 			const athleteData = await athletesRes.json();
 			athletes = Array.isArray(athleteData?.content) ? athleteData.content : [];
 		}
+
+		performance = await loadPerformance({ fetch, headers, baseUrl, completedByWorkoutId });
 	} catch (error) {
 		console.error('[WORKOUTS] Page data request failed:', error?.message || 'Invalid backend response.');
 		loadError = 'Backend nicht erreichbar.';
 	}
 
 	return {
+		performance,
+		draft: parseWorkoutDraft(url.searchParams),
 		workouts,
 		races,
 		athletes,
@@ -156,12 +195,23 @@ export const actions = {
 			});
 		}
 
-		if (!file || typeof file === 'string' || file.size === 0) {
-			return fail(400, {
+		const fileProblem = validateGpxFile(file);
+		if (fileProblem) {
+			return fail(fileProblem.includes('zu gross') ? 413 : 400, {
 				action: 'uploadGpx',
 				success: false,
-				message: 'Bitte eine gültige GPX-Datei auswählen.'
+				message: fileProblem
 			});
+		}
+
+		let xmlProblem = null;
+		try {
+			xmlProblem = checkGpxXml(await file.text());
+		} catch {
+			xmlProblem = 'Die GPX-Datei konnte nicht gelesen werden.';
+		}
+		if (xmlProblem) {
+			return fail(400, { action: 'uploadGpx', success: false, message: xmlProblem });
 		}
 
 		const backendFormData = new FormData();

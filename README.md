@@ -2,6 +2,40 @@
 
 Frontend für die TriCoach-Plattform mit Svelte 5 und SvelteKit. Voraussetzung: Node.js ab 22.17 und npm.
 
+> **Hauptdokumentation:** Anforderungen, Boards, Architektur, API und Backend-Betrieb stehen im Repository
+> [`steinjo6/tricoach`](https://github.com/steinjo6/tricoach#readme) (README, `doc/`). Dieses README beschreibt nur das Frontend.
+
+## Funktionsumfang
+
+| Route | Inhalt |
+| ----- | ------ |
+| `/login`, `/signup` | Marken-Karte mit Logo, Rollenwahl (Coach/Athlet) mit unverbindlichen Richtpreisen (CHF 7.99 / 18.99 pro Monat, keine Zahlung); Vor- und Nachname sind Pflicht (Client + Server) |
+| `/dashboard` | KPIs, Wochenansicht und **grosser Monatskalender** (Swim/Bike/Run farbcodiert, geplant / abgeschlossen / Wettkampf, Sprung «Heute» / «Diese Woche»); Einheiten per Klick im Detail-Modal öffnen, bearbeiten, GPX hochladen, «Ist löschen»; Wettkampf-Kurzübersicht (`/races` bleibt erhalten) |
+| `/workouts` | Kartenliste ohne technische IDs/Enums, Detail-Modal, **Performance Board** (CTL/ATL/TSB, Puls-/Intensitätstrend) |
+| `/coaching` | Anfragen in beide Richtungen (eingehend/gesendet, Status-Filter), Coach-Code/Einladungslink, Wochen-Summary (Text-Kopie, Druckansicht), Messenger (lokaler Fallback) |
+| `/proposals` | KI-Vorschläge (Adaptation Proposals) prüfen; Ziel der Deep-Links aus dem KI-Chat |
+| `/chat` | KI-Chat mit Aktions-Chips, Retry mit Backoff, Timeout-Hinweis, einklappbare «Technischen Details» |
+| `/account` | Vorname, Nachname, E-Mail, Rolle; Avatar (Emoji oder Profilbild), Auth0-Status, Einheiten/Zeitzone, Abmelden |
+
+Fehlerbehandlung: Backend-Fehler werden als `ProblemDetail` (RFC 9457) ausgelesen und in Deutsch angezeigt (`401`/`403`/`404`/`409`/`500`/`503`);
+Formulare sind gegen Doppel-Absenden geschützt, Rollen- und Scope-Prüfungen laufen in den Server-Actions (das Backend prüft zusätzlich).
+GPX-Dateien werden vor dem Upload auf Dateityp, Grösse (max. 15 MB, passend zu `spring.servlet.multipart.max-file-size` und `BODY_SIZE_LIMIT`) und wohlgeformtes XML geprüft.
+
+### Bewusster Scope-Cut: Mehrsprachigkeit
+
+Die Oberfläche ist durchgängig **Deutsch**. Ein i18n-Umbau oder Sprachumschalter wurde bewusst nicht umgesetzt: Mehrsprachigkeit gehört weder zu den
+Mindestanforderungen noch zur Liste der optionalen Anforderungen in `PROJECT_GOALS.md`. Sie ist ein optionaler Nicht-Blocker für die Abgabe.
+
+### Backend-Abhängigkeiten und Einschränkungen
+
+- **Athlet → Coach-Anfragen:** `POST /api/coaching/requests` ist im Backend Coaches vorbehalten (`403`). Das Frontend sendet die Gegenrichtung bereits
+  (`coachEmail`, `direction: ATHLETE_TO_COACH`) und zeigt die Antwort des Servers; solange das Backend sie nicht unterstützt, erscheint die `403`-Meldung.
+- **Avatar:** Es gibt keinen Profil-Endpunkt. Das Emoji liegt in einem Cookie (`tc_avatar_emoji`), das Profilbild nur im `localStorage` des Browsers.
+- **Messenger:** Es gibt keinen Chat-Endpunkt. Nachrichten und «Einheit als Entwurf vorschlagen» werden nur lokal im Browser gespeichert und nicht an die Gegenseite übertragen.
+- **Performance Board:** CTL/ATL/TSB werden im Frontend aus Ist-Dauer und GPX-Puls (sonst RPE) geschätzt; es ist kein medizinischer Wert.
+- **KI-Chat:** Verfügbarkeit hängt von der Azure-/KI-Gateway-Konfiguration des Backends ab; Ausfälle werden als `503` mit technischen Details angezeigt.
+- **Demo-Banner:** Accounts mit `demo` in der E-Mail, dem Claim `demo: true` oder einer reservierten Testdomain (`@example.test|com|org`) sehen einen Prüfungshinweis.
+
 ## Einrichtung
 
 ```bash
@@ -40,6 +74,16 @@ Nach Änderungen an den Secrets muss der Workflow neu ausgelöst werden, da die 
 - Branch-Konvention: `<issue-nummer>-<slug>` (z. B. `11-setup-and-azure-live-check-fe`).
 - Änderungen laufen über Pull Requests nach `main`; Branches werden nach dem Merge **nicht gelöscht**.
 - Vor einem PR: `git status` prüfen (keine `.env`, keine Credentials, kein `__MACOSX/`) und `npm run build` ausführen.
+
+## Tests
+
+```bash
+npm test               # Unit- und Server-Route-Tests (node:test)
+npm run test:e2e:mock  # Playwright-Smoke-Suite gegen ein Mock-Backend (tests/e2e/mock-backend.js)
+npm run build          # Produktions-Build (bekannte Warnung: PUBLIC_API_BASE_URL)
+```
+
+Die Playwright-Suite startet Mock-Backend (Port 4010) und Dev-Server (Port 4173) selbst und benötigt keine Secrets.
 
 ## Smoke-Test-Protokoll (Live-Check Azure)
 

@@ -146,17 +146,36 @@ describe('auth.service test suite', () => {
 			assert.match(url, /\/api\/user\/register$/);
 			assert.equal(options.method, 'POST');
 			assert.equal(options.headers.Authorization, 'Bearer id-token');
-			assert.deepEqual(JSON.parse(options.body), { role: 'ATHLETE' });
+			assert.deepEqual(JSON.parse(options.body), { role: 'ATHLETE', name: 'Alex Athlete' });
 			return new Response(null, { status: 201 });
 		});
 
 		try {
-			const result = await auth.signup('athlete@example.com', 'Pass123!', 'Athlete', '', 'ATHLETE', cookies);
+			const result = await auth.signup('athlete@example.com', 'Pass123!', ' Alex ', 'Athlete', 'ATHLETE', cookies);
 			assert.deepEqual(result, { success: true });
 			assert.equal(auth.apiFetch.mock.calls.length, 1);
+			const signupCall = auth.httpClient.mock.calls.find((call) => call.arguments[0].url.includes('/dbconnections/signup'));
+			assert.equal(signupCall.arguments[0].data.given_name, 'Alex');
+			assert.equal(signupCall.arguments[0].data.family_name, 'Athlete');
 		} finally {
 			auth.httpClient = originalClient;
 			auth.apiFetch = originalApiFetch;
+		}
+	});
+
+	test('requires first and last name before contacting Auth0', async () => {
+		const originalClient = auth.httpClient;
+		auth.httpClient = mock.fn();
+		try {
+			for (const [first, last] of [['', 'Muster'], ['Max', '  '], [null, null]]) {
+				await assert.rejects(
+					auth.signup('user@example.com', 'Pass123!', first, last, 'ATHLETE', createMockCookies()),
+					{ status: 400, message: 'Bitte Vorname und Nachname angeben.' }
+				);
+			}
+			assert.equal(auth.httpClient.mock.calls.length, 0);
+		} finally {
+			auth.httpClient = originalClient;
 		}
 	});
 
