@@ -10,12 +10,12 @@ Frontend für die TriCoach-Plattform mit Svelte 5 und SvelteKit. Voraussetzung: 
 | Route | Inhalt |
 | ----- | ------ |
 | `/login`, `/signup` | Marken-Karte mit Logo, Rollenwahl (Coach/Athlet) mit unverbindlichen Richtpreisen (CHF 7.99 / 18.99 pro Monat, keine Zahlung); Vor- und Nachname sind Pflicht (Client + Server) |
-| `/dashboard` | KPIs, Wochenansicht und **grosser Monatskalender** (Swim/Bike/Run farbcodiert, geplant / abgeschlossen / Wettkampf, Sprung «Heute» / «Diese Woche»); Einheiten per Klick im Detail-Modal öffnen, bearbeiten, GPX hochladen, «Ist löschen»; Wettkampf-Kurzübersicht (`/races` bleibt erhalten) |
-| `/workouts` | Kartenliste ohne technische IDs/Enums, Detail-Modal, **Performance Board** (CTL/ATL/TSB, Puls-/Intensitätstrend) |
-| `/coaching` | Anfragen in beide Richtungen (eingehend/gesendet, Status-Filter), Coach-Code/Einladungslink, Wochen-Summary (Text-Kopie, Druckansicht), Messenger (lokaler Fallback) |
+| `/dashboard` | KPIs, Wochenansicht und **grosser Monatskalender**; offene Einheiten öffnen den GPX-Upload, spontane Einheiten werden direkt per GPX erstellt; Zielwettkämpfe werden in einem Dashboard-Modal verwaltet |
+| `/workouts` | Kartenliste ohne technische IDs/Enums; standardmässig die nächste offene Einheit, Verlauf einklappbar; Detail-Modal und **Performance Board** (CTL/ATL/TSB, Puls-/Intensitätstrend) |
+| `/coaching` | Anfragen in beide Richtungen, Coach-Code/Einladungslink, Wochen-Summary und Messenger über den Backend-Nachrichten-Endpunkt |
 | `/proposals` | KI-Vorschläge (Adaptation Proposals) prüfen; Ziel der Deep-Links aus dem KI-Chat |
-| `/chat` | KI-Chat mit Aktions-Chips, Retry mit Backoff, Timeout-Hinweis, einklappbare «Technischen Details» |
-| `/account` | Vorname, Nachname, E-Mail, Rolle; Avatar (Emoji oder Profilbild), Auth0-Status, Einheiten/Zeitzone, Abmelden |
+| `/chat` | KI-Chat ohne statische Prompt-Chips; KI-Einheitenvorschläge direkt erstellen, Retry mit Backoff und einklappbare «Technische Details» |
+| `/account` | Vorname, Nachname, Anzeigename, Sprache, E-Mail, Rolle; Avatar (Emoji oder Profilbild), Auth0-Status, Einheiten/Zeitzone, Abmelden |
 
 Fehlerbehandlung: Backend-Fehler werden als `ProblemDetail` (RFC 9457) ausgelesen und in Deutsch angezeigt (`401`/`403`/`404`/`409`/`500`/`503`);
 Formulare sind gegen Doppel-Absenden geschützt, Rollen- und Scope-Prüfungen laufen in den Server-Actions (das Backend prüft zusätzlich).
@@ -30,9 +30,10 @@ Mindestanforderungen noch zur Liste der optionalen Anforderungen in `PROJECT_GOA
 
 - **Athlet → Coach-Anfragen:** `POST /api/coaching/requests` ist im Backend Coaches vorbehalten (`403`). Das Frontend sendet die Gegenrichtung bereits
   (`coachEmail`, `direction: ATHLETE_TO_COACH`) und zeigt die Antwort des Servers; solange das Backend sie nicht unterstützt, erscheint die `403`-Meldung.
-- **Avatar:** Es gibt keinen Profil-Endpunkt. Das Emoji liegt in einem Cookie (`tc_avatar_emoji`), das Profilbild nur im `localStorage` des Browsers.
-- **Messenger:** Es gibt keinen Chat-Endpunkt. Nachrichten und «Einheit als Entwurf vorschlagen» werden nur lokal im Browser gespeichert und nicht an die Gegenseite übertragen.
-- **Performance Board:** CTL/ATL/TSB werden im Frontend aus Ist-Dauer und GPX-Puls (sonst RPE) geschätzt; es ist kein medizinischer Wert.
+- **Spontane Einheiten:** Das Backend verarbeitet die Datei direkt über `POST /api/workout/me/gpx` (Multipart `file`, optional `sportType`) und erstellt daraus eine absolvierte Einheit. Geplante Einheiten werden über `POST /api/workout/{id}/gpx` abgeschlossen; ohne erfolgreich ausgewertete GPX-Datei ist kein Abschluss möglich.
+- **Profil:** Anzeigename, Sprache und Emoji werden über `GET/PUT /api/users/me/preferences` gespeichert. Das Profilbild liegt nur im `localStorage` des Browsers.
+- **Messenger:** Nachrichten werden über `GET/POST /api/coaching/requests/{requestId}/messages` übertragen. Ist der Endpunkt nicht verfügbar, zeigt das Frontend einen klaren Wiederholen-Zustand statt lokaler Schein-Speicherung.
+- **Performance Board:** CTL/ATL/TSB werden im Frontend aus absolvierter Dauer und GPX-Puls (sonst RPE) geschätzt; es ist kein medizinischer Wert. Für den Puls-Trend werden mindestens zwei Einheiten mit Pulsdaten benötigt.
 - **KI-Chat:** Verfügbarkeit hängt von der Azure-/KI-Gateway-Konfiguration des Backends ab; Ausfälle werden als `503` mit technischen Details angezeigt.
 - **Demo-Banner:** Accounts mit `demo` in der E-Mail, dem Claim `demo: true` oder einer reservierten Testdomain (`@example.test|com|org`) sehen einen Prüfungshinweis.
 
@@ -80,10 +81,11 @@ Nach Änderungen an den Secrets muss der Workflow neu ausgelöst werden, da die 
 ```bash
 npm test               # Unit- und Server-Route-Tests (node:test)
 npm run test:e2e:mock  # Playwright-Smoke-Suite gegen ein Mock-Backend (tests/e2e/mock-backend.js)
-npm run build          # Produktions-Build (bekannte Warnung: PUBLIC_API_BASE_URL)
+npm run build          # Produktions-Build
 ```
 
 Die Playwright-Suite startet Mock-Backend (Port 4010) und Dev-Server (Port 4173) selbst und benötigt keine Secrets.
+Separate Lint- und Typecheck-Scripts sind in diesem Repository nicht konfiguriert; der Production-Build umfasst die Svelte-/SvelteKit-Compiler-Prüfungen.
 
 ## Smoke-Test-Protokoll (Live-Check Azure)
 

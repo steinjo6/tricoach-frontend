@@ -1,6 +1,8 @@
 <script>
 	import { onDestroy, tick } from 'svelte';
-	import { buildDiagnostics, manualRetryDelayMs, requestChatReply, suggestChatActions } from '#lib/chat.js';
+	import { goto } from '$app/navigation';
+	import { buildDiagnostics, createWorkoutFromDraft, manualRetryDelayMs, requestChatReply, suggestChatActions } from '#lib/chat.js';
+	import { LOGIN_EXPIRED_URL } from '#lib/http-client.js';
 	import { renderMarkdown } from '#lib/ui-helpers.js';
 
 	let messages = $state([
@@ -19,13 +21,8 @@
 	let chatContainer = $state(null);
 	let sending = false; // synchroner Schutz gegen Doppel-Sendungen vor dem nächsten Render
 	let countdown = null;
-
-	const suggestions = [
-		'Erstelle mir einen Trainingsplan für die nächste Woche.',
-		'Passe meine nächste Einheit an, ich fühle mich müde.',
-		'Gib mir eine kurze Übersicht über meine letzten Trainings.',
-		'Welche Athleten betreue ich aktuell?'
-	];
+	let creatingWorkout = $state(false);
+	let createError = $state('');
 
 	let lastAssistantIndex = $derived(messages.findLastIndex((message, index) => index > 0 && message.role === 'assistant'));
 
@@ -33,6 +30,25 @@
 		if (index !== lastAssistantIndex || loading) return [];
 		const previousUser = messages.slice(0, index).findLast((message) => message.role === 'user')?.content ?? '';
 		return suggestChatActions(messages[index].content, previousUser);
+	}
+
+	async function createWorkout(action) {
+		if (creatingWorkout) return;
+		creatingWorkout = true;
+		createError = '';
+		try {
+			const result = await createWorkoutFromDraft(action.draft);
+			if (result.ok) {
+				// Einheiten-Ansicht mit frisch geladenen Daten öffnen; dort erscheint die Einheit samt Beschreibung
+				await goto('/workouts?scope=OWN');
+			} else if (result.unauthorized) {
+				await goto(LOGIN_EXPIRED_URL);
+			} else {
+				createError = result.message;
+			}
+		} finally {
+			creatingWorkout = false;
+		}
 	}
 
 	async function scrollToBottom() {
@@ -80,6 +96,7 @@
 					retryText: text
 				};
 				startCountdown(Math.ceil(manualRetryDelayMs(failureCount) / 1000));
+				if (result.error.status === 401) await goto(LOGIN_EXPIRED_URL);
 			}
 		} finally {
 			loading = false;
@@ -118,15 +135,6 @@
 			</div>
 		</div>
 
-		<div class="p-2 border-bottom bg-light d-flex flex-wrap gap-1 align-items-center">
-			<span class="text-muted small me-1">Vorschläge:</span>
-			{#each suggestions as suggestion}
-				<button type="button" class="btn btn-sm btn-outline-secondary rounded-pill py-0 px-2 suggestion" disabled={loading} onclick={() => sendMessage(suggestion)}>
-					{suggestion}
-				</button>
-			{/each}
-		</div>
-
 		<div class="card-body p-3 overflow-y-auto d-flex flex-column gap-3 bg-body-tertiary" bind:this={chatContainer} aria-live="polite">
 			{#each messages as msg, index}
 				<div class="d-flex {msg.role === 'user' ? 'justify-content-end' : 'justify-content-start'}">
@@ -147,7 +155,9 @@
 							{#if actions.length > 0}
 								<div class="d-flex flex-wrap gap-2 mt-2" aria-label="Aktionen">
 									{#each actions as action (action.id)}
-										{#if action.href}
+										{#if action.draft}
+											<button type="button" class="btn btn-sm btn-primary rounded-pill" disabled={loading || creatingWorkout} onclick={() => createWorkout(action)}>{creatingWorkout ? 'Wird erstellt…' : action.label}</button>
+										{:else if action.href}
 											<a class="btn btn-sm btn-outline-primary rounded-pill" href={action.href}>{action.label}</a>
 										{:else}
 											<button type="button" class="btn btn-sm btn-outline-secondary rounded-pill" disabled={loading} onclick={() => sendMessage(action.prompt)}>{action.label}</button>
@@ -169,6 +179,10 @@
 				</div>
 			{/if}
 		</div>
+
+		{#if createError}
+			<div class="alert alert-danger mb-0 rounded-0 border-0 border-top py-2 px-3 small" role="alert" data-testid="create-error">⚠️ {createError}</div>
+		{/if}
 
 		{#if error}
 			<div class="alert alert-danger mb-0 rounded-0 border-0 border-top py-2 px-3" role="alert">
@@ -239,11 +253,6 @@
 		max-width: 88%;
 		line-height: 1.5;
 		overflow-wrap: anywhere;
-	}
-	.suggestion {
-		font-size: 0.78rem;
-		white-space: normal;
-		text-align: left;
 	}
 	:global(.chat-bubble-content p:last-child) {
 		margin-bottom: 0;

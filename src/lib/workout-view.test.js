@@ -6,8 +6,11 @@ import {
 	completedStatusLabel,
 	formatDuration,
 	formatPace,
+	modalTabs,
 	parseWorkoutDraft,
+	pickNextWorkout,
 	planVsActual,
+	resolveModalTab,
 	sportMeta,
 	workoutCaps,
 	workoutStateLabel
@@ -37,7 +40,8 @@ describe('workout view helpers', () => {
 			1,
 			'km'
 		);
-		assert.equal(text, 'Soll 10.0 / Ist 10.4 km · Δ +0.4 km');
+		assert.equal(text, 'Geplant 10.0 / Absolviert 10.4 km · Δ +0.4 km');
+		assert.doesNotMatch(text, /\bSoll\b|\bIst\b/);
 		assert.equal(comparisonMetric({}, 'distanceKm', 1, 'km'), null);
 		assert.deepEqual(planVsActual(10, 9.5), { planned: 10, actual: 9.5, delta: -0.5 });
 		assert.equal(planVsActual(10, null).delta, null);
@@ -75,9 +79,10 @@ describe('workout view helpers', () => {
 		assert.equal(athleteCaps.canDelete, false);
 		assert.equal(athleteCaps.canUploadGpx, true);
 
+		// Pflichtabschluss: Es gibt keine Möglichkeit mehr, eine Einheit ohne GPX abzuschliessen
 		const assigned = { id: 'w', workoutState: 'ASSIGNED', assignedTo: 'a@b.ch' };
-		assert.equal(workoutCaps({ workout: assigned, email: 'a@b.ch', isAthlete: true }).canComplete, true);
-		assert.equal(workoutCaps({ workout: assigned, email: 'other@b.ch', isAthlete: true }).canComplete, false);
+		assert.equal('canComplete' in workoutCaps({ workout: assigned, email: 'a@b.ch', isAthlete: true }), false);
+		assert.equal(workoutCaps({ workout: assigned, email: 'a@b.ch', isAthlete: true }).canUploadGpx, true);
 
 		const coachCaps = workoutCaps({ workout: planned, isCoach: true, scope: 'ATHLETES' });
 		assert.equal(coachCaps.canEdit, true);
@@ -88,4 +93,39 @@ describe('workout view helpers', () => {
 		const done = { id: 'w', workoutState: 'COMPLETED_WITH_GPX', createdByAthlete: true };
 		assert.equal(workoutCaps({ workout: done, completed: { id: 'c' }, isAthlete: true }).canUploadGpx, false);
 		assert.equal(workoutCaps({ workout: done, completed: { id: 'c' }, isAthlete: true }).canDeleteCompleted, true);
-	});});
+	});
+
+	test('picks the next open workout: upcoming first, otherwise the latest overdue one', () => {
+		const done = { id: 'done', workoutState: 'COMPLETED_WITH_GPX', scheduledDate: '2026-06-18' };
+		const later = { id: 'later', workoutState: 'PLANNED', scheduledDate: '2026-06-25' };
+		const soon = { id: 'soon', workoutState: 'ASSIGNED', scheduledDate: '2026-06-20' };
+		const overdue = { id: 'overdue', workoutState: 'GPX_REQUIRED', scheduledDate: '2026-06-10' };
+
+		const upcoming = pickNextWorkout([done, later, overdue, soon], '2026-06-19');
+		assert.equal(upcoming.next.id, 'soon');
+		assert.deepEqual(upcoming.rest.map((item) => item.id), ['done', 'later', 'overdue']);
+
+		assert.equal(pickNextWorkout([done, overdue], '2026-06-19').next.id, 'overdue');
+		assert.equal(pickNextWorkout([done], '2026-06-19').next, null);
+		assert.deepEqual(pickNextWorkout([], '2026-06-19'), { next: null, rest: [] });
+	});
+
+	test('opens the dialog on the GPX upload and keeps edit and feedback in separate tabs', () => {
+		const open = { id: 'w', workoutState: 'GPX_REQUIRED', createdByAthlete: true };
+		const caps = workoutCaps({ workout: open, email: 'a@b.ch', isAthlete: true });
+		const tabs = modalTabs({ caps, workout: open });
+		assert.deepEqual(tabs.map((tab) => tab.id), ['gpx', 'details', 'edit']);
+		assert.equal(resolveModalTab(tabs, ''), 'gpx');
+		assert.equal(resolveModalTab(tabs, 'details'), 'details');
+		assert.equal(resolveModalTab(tabs, 'feedback'), 'gpx');
+
+		const done = { id: 'w', workoutState: 'COMPLETED_WITH_GPX', createdByAthlete: true };
+		const doneCaps = workoutCaps({ workout: done, completed: { id: 'c' }, email: 'a@b.ch', isAthlete: true });
+		const doneTabs = modalTabs({ caps: doneCaps, workout: done, completed: { id: 'c' } });
+		assert.deepEqual(doneTabs.map((tab) => tab.id), ['details', 'edit', 'feedback']);
+		assert.equal(resolveModalTab(doneTabs, ''), 'details');
+
+		const coachView = workoutCaps({ workout: open, isCoach: true, scope: 'ATHLETES' });
+		assert.equal(modalTabs({ caps: coachView, workout: open }).some((tab) => tab.id === 'gpx'), false);
+	});
+});

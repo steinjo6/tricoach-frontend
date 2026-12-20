@@ -2,9 +2,13 @@ import { createServer } from 'node:http';
 
 const state = {
 	gpxUploaded: false,
+	spontaneousWorkout: null,
+	createdWorkouts: [],
 	requestStatus: 'PENDING',
 	requestsSent: 0,
 	chatAttempts: 0,
+	messages: [],
+	preferences: { displayName: '', avatarEmoji: '', language: 'de' },
 	logs: []
 };
 
@@ -29,9 +33,13 @@ const server = createServer(async (request, response) => {
 	if (url.pathname === '/health') return respond(response, 200, { status: 'UP' });
 	if (url.pathname === '/__reset' && request.method === 'POST') {
 		state.gpxUploaded = false;
+		state.spontaneousWorkout = null;
+		state.createdWorkouts = [];
 		state.requestStatus = 'PENDING';
 		state.requestsSent = 0;
 		state.chatAttempts = 0;
+		state.messages = [];
+		state.preferences = { displayName: '', avatarEmoji: '', language: 'de' };
 		state.logs = [];
 		return respond(response, 200, { status: 'reset' });
 	}
@@ -41,6 +49,13 @@ const server = createServer(async (request, response) => {
 	try {
 		if (url.pathname === '/api/user/me') {
 			return respond(response, 200, { role: 'ATHLETE' });
+		}
+		if (url.pathname === '/api/users/me/preferences' && request.method === 'GET') {
+			return respond(response, 200, state.preferences);
+		}
+		if (url.pathname === '/api/users/me/preferences' && request.method === 'PUT') {
+			state.preferences = await readJson(request);
+			return respond(response, 200, state.preferences);
 		}
 		if (url.pathname === '/api/user/register' && request.method === 'POST') {
 			await readJson(request);
@@ -85,7 +100,24 @@ const server = createServer(async (request, response) => {
 				assignedTo: 'athlete@example.test',
 				workoutState: state.gpxUploaded ? 'COMPLETED_WITH_GPX' : 'GPX_REQUIRED'
 			};
-			return respond(response, 200, { content: [workout], totalPages: 1 });
+			const history = {
+				id: 'old-workout',
+				title: 'Absolvierter Grundlagenlauf',
+				sportType: 'RUN',
+				distanceKm: 6,
+				durationMinutes: 40,
+				scheduledDate: '2020-01-01',
+				athleteId: 'athlete-1',
+				workoutState: 'COMPLETED'
+			};
+			return respond(response, 200, { content: [workout, history, ...state.createdWorkouts, ...(state.spontaneousWorkout ? [state.spontaneousWorkout.workout] : [])], totalPages: 1 });
+		}
+		if (url.pathname === '/api/workout/me' && request.method === 'POST') {
+			const body = await readJson(request);
+			const workout = { id: `created-${state.createdWorkouts.length + 1}`, ...body, workoutState: 'GPX_REQUIRED' };
+			state.createdWorkouts.push(workout);
+			status = 201;
+			return respond(response, status, workout);
 		}
 		if (url.pathname === '/api/completedworkout/completed-1' && request.method === 'DELETE') {
 			state.gpxUploaded = false;
@@ -93,6 +125,18 @@ const server = createServer(async (request, response) => {
 		}
 		if (url.pathname === '/api/proposal') return respond(response, 200, []);
 		if (url.pathname === '/api/completedworkout') {
+			const completed = state.spontaneousWorkout
+				? [{
+						id: state.spontaneousWorkout.completed.id,
+						workoutId: state.spontaneousWorkout.workout.id,
+						status: 'RECORDED',
+						actualDistanceKm: 8.2,
+						actualDurationMinutes: 48,
+						elevationGainMeters: 80,
+						averagePaceMinPerKm: 5.85,
+						rpe: 6
+					}]
+				: [];
 			return respond(response, 200, {
 				content: state.gpxUploaded
 					? [{
@@ -104,8 +148,8 @@ const server = createServer(async (request, response) => {
 								elevationGainMeters: 115,
 								averagePaceMinPerKm: 6.06,
 								rpe: 6
-						}]
-					: []
+						}, ...completed]
+					: completed
 			});
 		}
 		if (url.pathname === '/api/workout/own-workout/comparison') {
@@ -120,6 +164,22 @@ const server = createServer(async (request, response) => {
 			state.gpxUploaded = true;
 			status = 201;
 			return respond(response, status, { workoutState: 'COMPLETED_WITH_GPX' });
+		}
+		if (url.pathname === '/api/workout/me/gpx' && request.method === 'POST') {
+			for await (const _chunk of request) { /* consume multipart request */ }
+			const workout = {
+				id: 'spontaneous-workout',
+				title: 'Spontane GPX-Einheit',
+				description: 'Automatisch aus GPX importierte spontane Einheit.',
+				sportType: 'BIKE',
+				distanceKm: 8.2,
+				durationMinutes: 48,
+				scheduledDate: new Date().toISOString().slice(0, 10),
+				workoutState: 'COMPLETED_WITH_GPX'
+			};
+			state.spontaneousWorkout = { workout, completed: { id: 'spontaneous-completed' } };
+			status = 201;
+			return respond(response, status, { id: 'spontaneous-completed', workoutId: workout.id });
 		}
 		if (url.pathname === '/api/coaching/requests' && request.method === 'GET') {
 			const requestedStatus = url.searchParams.get('status');
@@ -173,6 +233,22 @@ const server = createServer(async (request, response) => {
 			status = 204;
 			return respond(response, status);
 		}
+		if (url.pathname === '/api/coaching/requests/request-1/messages' && request.method === 'GET') {
+			return respond(response, 200, { items: state.messages, hasMore: false, nextCursor: null });
+		}
+		if (url.pathname === '/api/coaching/requests/request-1/messages' && request.method === 'POST') {
+			const body = await readJson(request);
+			const message = {
+				id: `message-${state.messages.length + 1}`,
+				senderEmail: 'athlete@example.test',
+				senderRole: 'ATHLETE',
+				body: body.body,
+				createdAt: new Date().toISOString()
+			};
+			state.messages.push(message);
+			status = 201;
+			return respond(response, status, message);
+		}
 		if (url.pathname === '/api/chat' && request.method === 'POST') {
 			await readJson(request);
 			state.chatAttempts += 1;
@@ -180,7 +256,9 @@ const server = createServer(async (request, response) => {
 				status = 503;
 				return respond(response, status, { detail: 'Chat-Balance momentan nicht verfügbar.' });
 			}
-			return respond(response, 200, { reply: 'Der erneute Versuch war erfolgreich.' });
+			return respond(response, 200, {
+				reply: '### Intervalllauf\nLaufe 9 km in 55 Minuten. Einlaufen 15 Minuten, danach 4 × 5 Minuten an der Schwelle mit je 2 Minuten lockerem Trab. Schliesse mit 10 Minuten Auslaufen ab.'
+			});
 		}
 
 		status = 404;

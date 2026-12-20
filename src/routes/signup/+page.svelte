@@ -12,7 +12,7 @@
     {
       role: 'ATHLETE',
       title: 'Athlet',
-      text: 'Eigene Trainings planen, GPX-Einheiten hochladen und Soll-Ist-Werte vergleichen.',
+      text: 'Eigene Trainings planen, GPX-Einheiten hochladen und geplante und absolvierte Werte vergleichen.',
       monthly: 'CHF 7.99 / Monat',
       yearly: 'CHF 76 / Jahr'
     },

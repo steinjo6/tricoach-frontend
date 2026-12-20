@@ -5,14 +5,18 @@
   import { actionUrl } from '#lib/form-action.js';
   import { guardedEnhance } from '#lib/form-submit.js';
   import PerformanceBoard from '#lib/components/PerformanceBoard.svelte';
+  import SpontaneousGpxModal from '#lib/components/SpontaneousGpxModal.svelte';
   import StateNotice from '#lib/components/StateNotice.svelte';
   import WorkoutModal from '#lib/components/WorkoutModal.svelte';
+  import { toIsoDate } from '#lib/calendar.js';
+  import { renderMarkdown } from '#lib/ui-helpers.js';
   import {
     completedStatusClass,
     completedStatusLabel,
     formatDuration,
     formatNum,
     formatPace,
+    pickNextWorkout,
     sportMeta,
     workoutCaps,
     workoutStateClass,
@@ -40,7 +44,15 @@
   } = $derived(data);
 
   let currentUserEmail = $derived(user?.email || '');
+  let split = $derived(pickNextWorkout(workouts, toIsoDate(new Date())));
+  let next = $derived(split.next);
+  let rest = $derived(split.rest);
+  let canToggle = $derived(workouts.length > 0 && (rest.length > 0 || !next));
+  let canUpload = $derived(scope === 'OWN' && (isAthlete || isCoach));
   let openWorkoutId = $state(null);
+  let openTab = $state('');
+  let showAll = $state(false);
+  let showSpontaneous = $state(false);
   let openWorkout = $derived(openWorkoutId ? workouts.find((item) => item.id === openWorkoutId) ?? null : null);
   let coachAthleteId = $state(untrack(() => data.athleteId || ''));
   let createErrors = $state({ own: '', coach: '' });
@@ -74,6 +86,11 @@
     );
   }
 
+  function openModal(id, tab) {
+    openTab = tab;
+    openWorkoutId = id;
+  }
+
   function plannedPace(workout) {
     return Number(workout.distanceKm) > 0 && Number(workout.durationMinutes) > 0
       ? Number(workout.durationMinutes) / Number(workout.distanceKm)
@@ -105,12 +122,17 @@
         : 'Deine eigenen geplanten und absolvierten Einheiten.'}
     </p>
   </div>
+  <div class="d-flex flex-wrap gap-2">
+  {#if canUpload}
+    <button type="button" class="btn btn-primary" onclick={() => (showSpontaneous = true)}>Spontane Einheit / GPX hochladen</button>
+  {/if}
   {#if isCoach}
     <div class="btn-group" role="group" aria-label="Einheitenbereich">
       <a href="/workouts?scope=OWN" class="btn {scope === 'OWN' ? 'btn-primary' : 'btn-outline-primary'}">Eigene Einheiten</a>
       <a href="/workouts?scope=ATHLETES" class="btn {scope === 'ATHLETES' ? 'btn-primary' : 'btn-outline-primary'}">Athleten-Einheiten</a>
     </div>
   {/if}
+  </div>
 </div>
 
 {#if loadError}
@@ -184,7 +206,7 @@
               </select>
             </div>
             <div class="col-6 col-md-3">
-              <label for="coachDuration" class="form-label">Soll-Dauer (min)</label>
+              <label for="coachDuration" class="form-label">Geplante Dauer (min)</label>
               <input id="coachDuration" name="durationMinutes" type="number" min="1" step="1" class="form-control" value={draft?.durationMinutes || 45} required />
             </div>
             <div class="col-6 col-md-3">
@@ -237,7 +259,7 @@
             </select>
           </div>
           <div class="col-6 col-md-3">
-            <label for="myDuration" class="form-label">Soll-Dauer (min)</label>
+            <label for="myDuration" class="form-label">Geplante Dauer (min)</label>
             <input id="myDuration" name="durationMinutes" type="number" min="1" step="1" class="form-control" value={draft?.durationMinutes ?? ''} placeholder="60" required />
           </div>
           <div class="col-6 col-md-3">
@@ -264,72 +286,97 @@
   </details>
 {/if}
 
-<h2 class="h4 mb-3">{isAthletesScope ? 'Einheiten deiner Athleten' : 'Deine Einheiten'}</h2>
+{#snippet workoutCard(workout, { highlight = false } = {})}
+  {@const completed = completedByWorkoutId?.[workout.id]}
+  {@const sport = sportMeta(workout.sportType)}
+  {@const race = raceLabel(workout.raceId)}
+  {@const caps = workoutCaps({ workout, completed, email: currentUserEmail, isCoach, isAthlete, scope })}
+  <article class="card h-100 shadow-sm workout-card" data-testid="workout-card" style="border-left: 5px solid {sport.color};">
+    <div class="card-body">
+      {#if highlight}<div class="text-uppercase small fw-bold text-primary mb-1">Nächste Einheit</div>{/if}
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+        <div class="min-w-0">
+          <h3 class="h6 mb-1 text-truncate">
+            <span aria-hidden="true">{sport.icon}</span>
+            {workout.title || sport.label}
+          </h3>
+          <div class="small text-muted">
+            {sport.label} · {workout.scheduledDate || 'ohne Datum'}{#if isAthletesScope} · {athleteLabel(workout)}{/if}
+          </div>
+          {#if race}<div class="small text-muted">🏁 {race}</div>{/if}
+        </div>
+        <div class="text-end flex-shrink-0">
+          <span class="badge {workoutStateClass(workout.workoutState)}">{workoutStateLabel(workout.workoutState)}</span>
+          {#if completed}
+            <div class="mt-1"><span class="badge {completedStatusClass(completed.status)}">{completedStatusLabel(completed.status)}</span></div>
+          {/if}
+        </div>
+      </div>
+
+      {#if workout.description}
+        <div class="small mb-2 workout-description" data-testid="workout-description">{@html renderMarkdown(workout.description)}</div>
+      {/if}
+
+      <div class="row g-2 small text-center metric-row">
+        <div class="col-4">
+          <div class="text-muted">Distanz</div>
+          <div><strong>{formatNum(workout.distanceKm)} km</strong></div>
+          <div class="text-muted">{completed ? `Absolviert ${formatNum(completed.actualDistanceKm)} km` : 'Absolviert –'}</div>
+        </div>
+        <div class="col-4">
+          <div class="text-muted">Dauer</div>
+          <div><strong>{formatDuration(workout.durationMinutes)}</strong></div>
+          <div class="text-muted">{completed ? `Absolviert ${formatDuration(completed.actualDurationMinutes)}` : 'Absolviert –'}</div>
+        </div>
+        <div class="col-4">
+          <div class="text-muted">Pace</div>
+          <div><strong>{formatPace(plannedPace(workout))}</strong></div>
+          <div class="text-muted">{completed ? `Absolviert ${formatPace(completed.averagePaceMinPerKm)}` : 'Absolviert –'}</div>
+        </div>
+      </div>
+    </div>
+    <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
+      {#if caps.canUploadGpx}
+        <button type="button" class="btn btn-sm btn-primary" onclick={() => openModal(workout.id, 'gpx')}>GPX hochladen</button>
+      {/if}
+      <button type="button" class="btn btn-sm {caps.canUploadGpx ? 'btn-outline-secondary' : 'btn-primary'}" onclick={() => openModal(workout.id, 'details')}>Details</button>
+    </div>
+  </article>
+{/snippet}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h2 class="h4 mb-0">{isAthletesScope ? 'Einheiten deiner Athleten' : 'Deine Einheiten'}</h2>
+  {#if canToggle}
+    <button type="button" class="btn btn-outline-secondary btn-sm" aria-expanded={showAll} aria-controls="all-workouts" onclick={() => (showAll = !showAll)}>
+      {showAll ? 'Nur nächste Einheit anzeigen' : `Alle Einheiten anzeigen (${workouts.length})`}
+    </button>
+  {/if}
+</div>
 
 {#if workouts && workouts.length > 0}
-  <div class="row g-3">
-    {#each workouts as workout (workout.id)}
-      {@const completed = completedByWorkoutId?.[workout.id]}
-      {@const sport = sportMeta(workout.sportType)}
-      {@const race = raceLabel(workout.raceId)}
-      <div class="col-12 col-lg-6">
-        <article class="card h-100 shadow-sm workout-card" style="border-left: 5px solid {sport.color};">
-          <div class="card-body">
-            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-              <div class="min-w-0">
-                <h3 class="h6 mb-1 text-truncate">
-                  <span aria-hidden="true">{sport.icon}</span>
-                  {workout.title || sport.label}
-                </h3>
-                <div class="small text-muted">
-                  {sport.label} · {workout.scheduledDate || 'ohne Datum'}{#if isAthletesScope} · {athleteLabel(workout)}{/if}
-                </div>
-                {#if race}<div class="small text-muted">🏁 {race}</div>{/if}
-              </div>
-              <div class="text-end flex-shrink-0">
-                <span class="badge {workoutStateClass(workout.workoutState)}">{workoutStateLabel(workout.workoutState)}</span>
-                {#if completed}
-                  <div class="mt-1"><span class="badge {completedStatusClass(completed.status)}">{completedStatusLabel(completed.status)}</span></div>
-                {/if}
-              </div>
-            </div>
-
-            <div class="row g-2 small text-center metric-row">
-              <div class="col-4">
-                <div class="text-muted">Distanz</div>
-                <div><strong>{formatNum(workout.distanceKm)} km</strong></div>
-                <div class="text-muted">{completed ? `Ist ${formatNum(completed.actualDistanceKm)} km` : 'Ist –'}</div>
-              </div>
-              <div class="col-4">
-                <div class="text-muted">Dauer</div>
-                <div><strong>{formatDuration(workout.durationMinutes)}</strong></div>
-                <div class="text-muted">{completed ? `Ist ${formatDuration(completed.actualDurationMinutes)}` : 'Ist –'}</div>
-              </div>
-              <div class="col-4">
-                <div class="text-muted">Pace</div>
-                <div><strong>{formatPace(plannedPace(workout))}</strong></div>
-                <div class="text-muted">{completed ? `Ist ${formatPace(completed.averagePaceMinPerKm)}` : 'Ist –'}</div>
-              </div>
-            </div>
-          </div>
-          <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
-            <button type="button" class="btn btn-sm btn-primary" onclick={() => (openWorkoutId = workout.id)}>Details &amp; Bearbeiten</button>
-            {#if workoutCaps({ workout, completed, email: currentUserEmail, isCoach, isAthlete, scope }).canUploadGpx}
-              <button type="button" class="btn btn-sm btn-outline-secondary" onclick={() => (openWorkoutId = workout.id)}>GPX hochladen</button>
-            {/if}
-          </div>
-        </article>
+  <div class="row g-3" id="all-workouts">
+    {#if next}
+      <div class="col-12 col-lg-6">{@render workoutCard(next, { highlight: true })}</div>
+    {:else if !showAll}
+      <div class="col-12">
+        <div class="alert alert-light border mb-0" role="status">
+          Keine offene Einheit – alle geplanten Einheiten sind absolviert. Über «Alle Einheiten anzeigen» siehst du den Verlauf.
+        </div>
       </div>
-    {/each}
+    {/if}
+    {#if showAll}
+      {#each rest as workout (workout.id)}
+        <div class="col-12 col-lg-6">{@render workoutCard(workout)}</div>
+      {/each}
+    {/if}
   </div>
 {:else if !loadError && !showCoachEmptyState}
   <StateNotice
     kind="empty"
     title="Keine Einheiten vorhanden"
-    message={isAthletesScope ? 'Für deine Athleten sind noch keine Einheiten geplant.' : 'Erstelle oben deine erste Einheit.'}
+    message={isAthletesScope ? 'Für deine Athleten sind noch keine Einheiten geplant.' : 'Erstelle oben deine erste Einheit oder lade eine spontane Einheit per GPX hoch.'}
   />
 {/if}
-
 {#if nrOfPages > 1}
   <nav aria-label="Seitennavigation" class="mt-3">
     <ul class="pagination flex-wrap">
@@ -351,8 +398,13 @@
     {races}
     athleteLabel={isAthletesScope ? athleteLabel(openWorkout) : ''}
     caps={workoutCaps({ workout: openWorkout, completed: completedByWorkoutId?.[openWorkout.id], email: currentUserEmail, isCoach, isAthlete, scope })}
+    initialTab={openTab}
     onclose={() => (openWorkoutId = null)}
   />
+{/if}
+
+{#if showSpontaneous}
+  <SpontaneousGpxModal onclose={() => (showSpontaneous = false)} />
 {/if}
 
 <style>

@@ -1,9 +1,11 @@
 <script>
   import { enhance } from '$app/forms';
   import { preventDuplicateSubmit } from '#lib/form-submit.js';
+  import { page } from '$app/state';
   import BrandLogo from '#lib/components/BrandLogo.svelte';
 
   let { form } = $props();
+  let sessionExpired = $derived(page.url.searchParams.get('expired') === '1');
 </script>
 
 <svelte:head>
@@ -19,6 +21,9 @@
       </div>
       <div class="card-body p-4">
         <h1 class="h4 mb-3">Anmelden</h1>
+        {#if sessionExpired && !form?.error}
+          <div class="alert alert-warning" role="status" data-testid="session-expired">Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.</div>
+        {/if}
         {#if form?.error}
           <div class="alert alert-danger" role="alert">{form.error}</div>
         {/if}

@@ -5,6 +5,7 @@ import {
 	buildLoadEntries,
 	calculateLoadSeries,
 	describeForm,
+	describeTrendStatus,
 	estimateLoad,
 	toPolyline
 } from './performance.js';
@@ -63,5 +64,33 @@ describe('performance board maths', () => {
 		assert.equal(describeForm(null), 'Keine Daten');
 		assert.match(describeForm(-30), /Erholung/);
 		assert.equal(describeForm(0), 'Ausgewogen');
+	});
+
+	test('explains an empty or too short pulse trend instead of showing an empty chart', () => {
+		const none = describeTrendStatus(buildIntensityTrend([]));
+		assert.equal(none.state, 'insufficient');
+		assert.match(none.message, /Noch zu wenig Einheiten mit Pulsdaten/);
+		assert.match(none.message, /mindestens 2 GPX-Dateien/);
+
+		const one = describeTrendStatus(buildIntensityTrend([{ date: '2026-06-01', load: 50, source: 'HEART_RATE', averageHeartRate: 150 }]));
+		assert.equal(one.state, 'insufficient');
+		assert.equal(one.pulseCount, 1);
+		assert.match(one.message, /mindestens 2 GPX-Dateien/);
+
+		const rpeOnly = describeTrendStatus(
+			buildIntensityTrend([
+				{ date: '2026-06-01', load: 50, source: 'RPE', averageHeartRate: null },
+				{ date: '2026-06-02', load: 60, source: 'RPE', averageHeartRate: null }
+			])
+		);
+		assert.equal(rpeOnly.state, 'insufficient');
+	});
+
+	test('shows the pulse trend as soon as two units have pulse data', () => {
+		const trend = buildIntensityTrend([
+			{ date: '2026-06-01', load: 50, source: 'HEART_RATE', averageHeartRate: 150 },
+			{ date: '2026-06-03', load: 60, source: 'HEART_RATE', averageHeartRate: 155 }
+		]);
+		assert.deepEqual(describeTrendStatus(trend), { state: 'ok', pulseCount: 2, message: '' });
 	});
 });

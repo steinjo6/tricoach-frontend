@@ -222,7 +222,7 @@
 				<div class="table-responsive">
 					<table class="table table-sm align-middle mb-0">
 						<thead>
-							<tr><th scope="col">{isCoach ? 'Athlet' : 'Person'}</th><th scope="col">Einheiten</th><th scope="col">Distanz (Ist / Soll)</th><th scope="col">Dauer</th><th scope="col">Ø RPE</th></tr>
+							<tr><th scope="col">{isCoach ? 'Athlet' : 'Person'}</th><th scope="col">Einheiten</th><th scope="col">Distanz (erreicht / geplant)</th><th scope="col">Dauer</th><th scope="col">Ø RPE</th></tr>
 						</thead>
 						<tbody>
 							{#each summary.rows as row}

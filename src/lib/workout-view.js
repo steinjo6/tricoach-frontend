@@ -82,7 +82,7 @@ export function completedStatusClass(status) {
 	return 'bg-secondary';
 }
 
-/** Soll-Ist-Zeile mit Delta aus der Backend-Vergleichsantwort (unterstützt mehrere Feldvarianten). */
+/** Zeile «Geplant / Absolviert» mit Delta aus der Backend-Vergleichsantwort (unterstützt mehrere Feldvarianten). */
 export function comparisonMetric(comparison, field, decimals, unit) {
 	if (!comparison) return null;
 	const title = field[0].toUpperCase() + field.slice(1);
@@ -100,11 +100,11 @@ export function comparisonMetric(comparison, field, decimals, unit) {
 		deltaAliases[field]?.map((key) => comparison[key]).find((value) => value != null);
 	if (planned == null && actual == null && delta == null) return null;
 	const formattedDelta = delta == null ? '-' : `${Number(delta) > 0 ? '+' : ''}${formatNum(delta, decimals)} ${unit}`;
-	return `Soll ${formatNum(planned, decimals)} / Ist ${formatNum(actual, decimals)} ${unit} · Δ ${formattedDelta}`;
+	return `Geplant ${formatNum(planned, decimals)} / Absolviert ${formatNum(actual, decimals)} ${unit} · Δ ${formattedDelta}`;
 }
 
 /**
- * Lokales Soll/Ist-Delta, wenn kein Backend-Vergleich geladen wurde.
+ * Lokales Delta zwischen geplanten und absolvierten Werten, wenn kein Backend-Vergleich geladen wurde.
  * @returns {{ planned: number | null, actual: number | null, delta: number | null }}
  */
 export function planVsActual(planned, actual) {
@@ -160,9 +160,43 @@ export function workoutCaps({ workout, completed = null, email = '', isCoach = f
 		canEdit: isCoach || mine || Boolean(workout?.createdByAthlete),
 		canDelete: isCoach || Boolean(workout?.createdByAthlete),
 		canAssign: workout?.workoutState === 'PLANNED' && scope === 'OWN',
-		canComplete: workout?.workoutState === 'ASSIGNED' && mine,
 		canUploadGpx: scope === 'OWN' && !gpxDone && (isAthlete || Boolean(workout?.createdByAthlete) || mine),
 		canEditCompleted: Boolean(completed),
 		canDeleteCompleted: Boolean(completed)
 	};
+}
+
+/**
+ * Teilt Einheiten für die eingeklappte Ansicht: die nächste noch nicht abgeschlossene Einheit
+ * (anstehend vor überfällig) und alle übrigen in ihrer ursprünglichen Reihenfolge.
+ * @param {Array<object>} workouts
+ * @param {string} today ISO-Datum `YYYY-MM-DD`
+ * @returns {{ next: object | null, rest: Array<object> }}
+ */
+export function pickNextWorkout(workouts, today) {
+	const open = (workouts ?? []).filter((workout) => workout && !isCompletedState(workout.workoutState));
+	const byDate = (a, b) => String(a.scheduledDate || '9999-12-31').localeCompare(String(b.scheduledDate || '9999-12-31'));
+	const upcoming = open.filter((workout) => workout.scheduledDate && workout.scheduledDate >= today).sort(byDate);
+	const overdue = open.filter((workout) => !workout.scheduledDate || workout.scheduledDate < today).sort(byDate);
+	const next = upcoming[0] ?? overdue.at(-1) ?? null;
+	return { next, rest: (workouts ?? []).filter((workout) => workout && workout !== next) };
+}
+
+/**
+ * Reiter des Einheiten-Dialogs. Ist ein GPX-Upload möglich, steht er an erster Stelle und ist damit der Einstieg;
+ * Bearbeiten und Feedback liegen in eigenen Reitern, damit der Dialog nicht lang gescrollt werden muss.
+ * @returns {Array<{ id: 'gpx' | 'details' | 'edit' | 'feedback', label: string }>}
+ */
+export function modalTabs({ caps = {}, workout = null, completed = null } = {}) {
+	const tabs = [];
+	if (caps.canUploadGpx && workout?.workoutState !== 'COMPLETED_WITH_GPX') tabs.push({ id: 'gpx', label: 'GPX hochladen' });
+	tabs.push({ id: 'details', label: 'Details' });
+	if (caps.canEdit) tabs.push({ id: 'edit', label: 'Bearbeiten' });
+	if (completed && caps.canEditCompleted) tabs.push({ id: 'feedback', label: 'Feedback' });
+	return tabs;
+}
+
+/** Gewünschter Reiter, sofern verfügbar; sonst der erste verfügbare (bei möglichem GPX-Upload also «GPX hochladen»). */
+export function resolveModalTab(tabs, requested = '') {
+	return tabs.find((tab) => tab.id === requested)?.id ?? tabs[0]?.id ?? 'details';
 }

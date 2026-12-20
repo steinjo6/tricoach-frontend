@@ -1,7 +1,9 @@
-import { buildDraftQuery } from '#lib/workout-view.js';
+import { requestJson } from '#lib/http-client.js';
 
 export const CHAT_TIMEOUT_MS = 60_000;
 export const MAX_AUTO_RETRIES = 2;
+export const MAX_DESCRIPTION_LENGTH = 10_000;
+export const DEFAULT_DURATION_MINUTES = 60;
 
 /**
  * Statuscode 0 steht für einen Netzwerkfehler im Browser. Timeouts (408/504) werden nicht automatisch wiederholt,
@@ -120,7 +122,7 @@ const SPORT_PATTERNS = [
 	['RUN', /lauf|run\b|jogging|intervall/i]
 ];
 
-/** Heuristische Entwurfsdaten aus einer KI-Antwort; wird nur zur Vorbelegung genutzt. */
+/** Heuristische Entwurfsdaten aus einer KI-Antwort; die Beschreibung enthält die vollständige Antwort. */
 export function extractDraft(replyText, userText = '') {
 	const text = `${replyText}\n${userText}`;
 	const sport = SPORT_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] ?? 'RUN';
@@ -132,7 +134,7 @@ export function extractDraft(replyText, userText = '') {
 		sportType: sport,
 		distanceKm: km ? Number(km.replace(',', '.')) : '',
 		durationMinutes: minutes ? Number(minutes) : '',
-		description: 'Vorschlag aus dem KI-Chat – bitte prüfen und anpassen.'
+		description: String(replyText ?? '').trim().slice(0, MAX_DESCRIPTION_LENGTH)
 	};
 }
 
@@ -149,9 +151,12 @@ export function suggestChatActions(replyText, userText = '') {
 		actions.push({ id: 'review-proposal', label: 'Vorschlag prüfen', href: `/proposals?id=${proposalId}` });
 	}
 
-	if (/trainingsplan|trainingseinheit|einheit|workout|entwurf|\bplan\b/i.test(reply)) {
-		const draft = extractDraft(reply, userText);
-		actions.push({ id: 'open-draft', label: 'Entwurf in Einheiten öffnen', href: `/workouts?${buildDraftQuery(draft, { scope: 'OWN' })}` });
+	const draft = extractDraft(reply, userText);
+	const structuredWorkout =
+		/^#{1,3}\s+.+$/m.test(reply) &&
+		/(?:\d+(?:[.,]\d+)?\s*km|\d{2,3}\s*(?:min\b|minuten))/i.test(reply);
+	if (/trainingsplan|trainingseinheit|einheit|workout|entwurf|\bplan\b/i.test(reply) || structuredWorkout) {
+		actions.push({ id: 'create-workout', label: 'Einheit direkt erstellen', draft });
 		actions.push({ id: 'ask-details', label: 'Details dazu', prompt: 'Bitte erkläre den letzten Vorschlag im Detail (Aufbau, Intensität, Erholung).' });
 	}
 
@@ -159,4 +164,54 @@ export function suggestChatActions(replyText, userText = '') {
 		actions.push({ id: 'ask-adaptation', label: 'Anpassung vorschlagen lassen', prompt: 'Schlage mir eine regenerative Anpassung meiner nächsten geplanten Einheit vor.' });
 	}
 	return actions;
+}
+
+const VALID_SPORTS = new Set(['SWIM', 'BIKE', 'RUN']);
+
+/**
+ * Bereitet einen KI-Entwurf für `POST /api/workout/me` auf. Fehlende Angaben werden ergänzt (Dauer 60 min,
+ * Distanz 0 km, Datum heute) und in `assumed` benannt, damit die Oberfläche sie transparent anzeigen kann.
+ * @returns {{ payload: object, assumed: string[] } | { error: string }}
+ */
+export function buildWorkoutPayload(draft, today = new Date().toISOString().slice(0, 10)) {
+	const title = String(draft?.title ?? '').trim().slice(0, 120);
+	if (!title) return { error: 'Der KI-Vorschlag enthält keinen Titel.' };
+	const sportType = String(draft?.sportType ?? '').toUpperCase();
+	if (!VALID_SPORTS.has(sportType)) return { error: 'Der KI-Vorschlag enthält keine gültige Sportart.' };
+
+	const assumed = [];
+	let durationMinutes = Number(draft?.durationMinutes);
+	if (draft?.durationMinutes === '' || draft?.durationMinutes == null || !Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+		durationMinutes = DEFAULT_DURATION_MINUTES;
+		assumed.push(`Dauer ${DEFAULT_DURATION_MINUTES} min`);
+	}
+	let distanceKm = Number(draft?.distanceKm);
+	if (draft?.distanceKm === '' || draft?.distanceKm == null || !Number.isFinite(distanceKm) || distanceKm < 0) {
+		distanceKm = 0;
+		assumed.push('Distanz 0 km');
+	}
+	const scheduledDate = /^\d{4}-\d{2}-\d{2}$/.test(String(draft?.scheduledDate ?? '')) ? draft.scheduledDate : today;
+	return {
+		payload: {
+			title,
+			description: String(draft?.description ?? '').trim().slice(0, MAX_DESCRIPTION_LENGTH),
+			sportType,
+			durationMinutes,
+			distanceKm,
+			scheduledDate
+		},
+		assumed
+	};
+}
+
+/**
+ * Legt die Einheit direkt über den Proxy `POST /workouts/create` (→ Backend `POST /api/workout/me`) an.
+ * @returns {Promise<{ ok: true, workout: object, assumed: string[] } | { ok: false, message: string, unauthorized: boolean }>}
+ */
+export async function createWorkoutFromDraft(draft, options = {}) {
+	const built = buildWorkoutPayload(draft, options.today);
+	if ('error' in built) return { ok: false, message: built.error, unauthorized: false };
+	const result = await requestJson('/workouts/create', { method: 'POST', body: built.payload, ...options.request });
+	if (!result.ok) return { ok: false, message: result.message, unauthorized: result.unauthorized };
+	return { ok: true, workout: result.data, assumed: built.assumed };
 }

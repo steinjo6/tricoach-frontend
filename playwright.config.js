@@ -25,7 +25,7 @@ export default defineConfig({
 		{
 			command: 'npm run dev -- --host 127.0.0.1 --port 4173',
 			url: appUrl,
-			timeout: 60_000,
+			timeout: 180_000,
 			reuseExistingServer: false,
 			env: { API_BASE_URL: mockApiUrl }
 		}

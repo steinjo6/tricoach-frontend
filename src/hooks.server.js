@@ -1,6 +1,8 @@
 import { json, redirect } from '@sveltejs/kit';
 import { getApiBaseUrl } from '#lib/server/api.js';
 import { getAllowedRoles } from '#lib/roles.js';
+import { fetchWithTimeout, isDocumentRequest } from '#lib/server/http.js';
+import { LOGIN_EXPIRED_URL, SESSION_EXPIRED_HEADER } from '#lib/http-client.js';
 
 // '/logout' stays public so stale cookies can always be cleared
 const PUBLIC_ROUTES = ['/', '/login', '/signup', '/logout'];
@@ -71,5 +73,27 @@ export async function handle({ event, resolve }) {
         throw redirect(303, '/dashboard');
     }
 
-    return resolve(event);
+    const response = await resolve(event);
+
+    // Das Backend hat das Token abgelehnt (z. B. nach Inaktivität): Sitzung beenden und zum Re-Login leiten
+    if (event.locals.sessionExpired) {
+        event.cookies.delete('jwt_token', { path: '/' });
+        event.cookies.delete('user_info', { path: '/' });
+        if (isDocumentRequest(event)) {
+            return new Response(null, { status: 303, headers: { location: LOGIN_EXPIRED_URL } });
+        }
+        response.headers.set(SESSION_EXPIRED_HEADER, '1');
+    }
+
+    return response;
+}
+
+/** Alle Backend-Aufrufe mit Timeout; ein 401 trotz vorhandenem Token markiert die Sitzung als abgelaufen. */
+export async function handleFetch({ event, request, fetch }) {
+    const isBackend = new URL(request.url).origin === new URL(getApiBaseUrl()).origin;
+    if (!isBackend) return fetch(request);
+
+    const response = await fetchWithTimeout(fetch, request);
+    if (response.status === 401 && event.locals.jwt_token) event.locals.sessionExpired = true;
+    return response;
 }

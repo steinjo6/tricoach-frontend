@@ -71,3 +71,45 @@ export function checkGpxXml(text) {
 	if (root !== 'gpx') return 'Falsche Datei: Das Wurzelelement <gpx> fehlt.';
 	return null;
 }
+
+const EARTH_RADIUS_KM = 6371.0088;
+
+function haversineKm(a, b) {
+	const rad = (deg) => (deg * Math.PI) / 180;
+	const dLat = rad(b.lat - a.lat);
+	const dLon = rad(b.lon - a.lon);
+	const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+	return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * Grobe Kennzahlen eines GPX-Tracks (Distanz, Dauer, Datum), um eine spontane Einheit vor dem Upload
+ * sinnvoll anzulegen. Die massgebliche Auswertung bleibt beim Backend.
+ * @param {string} xml bereits mit `checkGpxXml` geprüfter Inhalt
+ * @returns {{ distanceKm: number, durationMinutes: number | null, startDate: string | null, pointCount: number }}
+ */
+export function summarizeGpx(xml) {
+	const points = [];
+	const pattern = /<trkpt\b([^>]*?)(\/>|>([\s\S]*?)<\/trkpt>)/g;
+	let match;
+	while ((match = pattern.exec(String(xml ?? '')))) {
+		const lat = Number(/\blat\s*=\s*["']([^"']+)["']/.exec(match[1])?.[1]);
+		const lon = Number(/\blon\s*=\s*["']([^"']+)["']/.exec(match[1])?.[1]);
+		if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+		const rawTime = /<time>\s*([^<\s]+)\s*<\/time>/.exec(match[3] ?? '')?.[1];
+		const time = rawTime ? Date.parse(rawTime) : NaN;
+		points.push({ lat, lon, time: Number.isFinite(time) ? time : null });
+	}
+
+	let distanceKm = 0;
+	for (let i = 1; i < points.length; i++) distanceKm += haversineKm(points[i - 1], points[i]);
+
+	const times = points.map((point) => point.time).filter((time) => time !== null);
+	const durationMs = times.length > 1 ? Math.max(...times) - Math.min(...times) : 0;
+	return {
+		distanceKm: Math.round(distanceKm * 100) / 100,
+		durationMinutes: durationMs > 0 ? Math.max(1, Math.round(durationMs / 60000)) : null,
+		startDate: times.length > 0 ? new Date(Math.min(...times)).toISOString().slice(0, 10) : null,
+		pointCount: points.length
+	};
+}

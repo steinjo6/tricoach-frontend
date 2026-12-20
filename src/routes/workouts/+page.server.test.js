@@ -119,6 +119,73 @@ describe('workouts page server', () => {
 		assert.equal(result.data.message, 'Einheit wurde nicht gefunden.');
 	});
 
+	test('uploads a spontaneous GPX directly to the backend and preserves automatic sport detection', async () => {
+		const file = new File(['<gpx/>'], 'track.gpx', { type: 'application/gpx+xml' });
+		let requestUrl = '';
+		let requestOptions;
+		const result = await actions.uploadSpontaneousGpx({
+			request: {
+				formData: async () => new Map([
+					['file', file],
+					['sportType', '']
+				])
+			},
+			fetch: async (url, options) => {
+				requestUrl = String(url);
+				requestOptions = options;
+				return Response.json({ id: 'completed-1', workoutId: 'workout-1' }, { status: 201 });
+			},
+			cookies,
+			locals: { isAuthenticated: true, isAthlete: true, isCoach: false }
+		});
+
+		assert.match(requestUrl, /\/api\/workout\/me\/gpx$/);
+		assert.equal(requestOptions.method, 'POST');
+		assert.equal(requestOptions.headers.Authorization, 'Bearer test-token');
+		assert.ok(requestOptions.body instanceof FormData);
+		assert.equal(requestOptions.body.get('file').name, 'track.gpx');
+		assert.equal(requestOptions.body.get('sportType'), null);
+		assert.equal(result.success, true);
+		assert.equal(result.workoutId, 'workout-1');
+	});
+
+	test('rejects invalid spontaneous GPX uploads before contacting the backend', async () => {
+		const fetch = mock.fn();
+		const result = await actions.uploadSpontaneousGpx({
+			request: {
+				formData: async () => new Map([
+					['file', new File(['bad xml'], 'track.gpx', { type: 'application/gpx+xml' })],
+					['sportType', 'RUN']
+				])
+			},
+			fetch,
+			cookies,
+			locals: { isAuthenticated: true, isAthlete: true, isCoach: false }
+		});
+
+		assert.equal(result.status, 400);
+		assert.match(result.data.message, /fehlerhaftes XML/i);
+		assert.equal(fetch.mock.calls.length, 0);
+	});
+
+	test('returns the spontaneous GPX endpoint error without creating a fallback workout', async () => {
+		const file = new File(['<gpx/>'], 'track.gpx', { type: 'application/gpx+xml' });
+		const fetch = mock.fn(async () => new Response(JSON.stringify({ detail: 'GPX not accepted.' }), { status: 422 }));
+		const result = await actions.uploadSpontaneousGpx({
+			request: {
+				formData: async () => new Map([['file', file], ['sportType', 'BIKE']])
+			},
+			fetch,
+			cookies,
+			locals: { isAuthenticated: true, isAthlete: true, isCoach: false }
+		});
+
+		assert.equal(result.status, 422);
+		assert.equal(result.data.message, 'GPX not accepted.');
+		assert.equal(fetch.mock.calls.length, 1);
+		assert.match(String(fetch.mock.calls[0].arguments[0]), /\/api\/workout\/me\/gpx$/);
+	});
+
 	test('rejects wrong, oversized and broken GPX files before calling the backend', async () => {
 		const fetch = mock.fn();
 		const upload = (file) =>

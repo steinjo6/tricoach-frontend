@@ -1,7 +1,11 @@
 <script>
 	import MonthCalendar from '#lib/components/MonthCalendar.svelte';
+	import RaceModal from '#lib/components/RaceModal.svelte';
+	import SpontaneousGpxModal from '#lib/components/SpontaneousGpxModal.svelte';
 	import StateNotice from '#lib/components/StateNotice.svelte';
 	import WorkoutModal from '#lib/components/WorkoutModal.svelte';
+	import { isDashboardEmpty } from '#lib/dashboard.js';
+	import { NEW_RACE_ID } from '#lib/races.js';
 	import { calculateRaceCountdown, getNextUpcomingRace, getWorkoutsForWeek } from '#lib/ui-helpers.js';
 	import { sportMeta, workoutCaps, workoutStateLabel } from '#lib/workout-view.js';
 
@@ -21,6 +25,10 @@
 	let selectedMetric = $state('distance'); // 'distance' | 'duration' | 'workouts'
 	let openWorkoutId = $state(null);
 	let openWorkout = $derived(openWorkoutId ? workouts.find((item) => item.id === openWorkoutId) ?? null : null);
+	let showSpontaneous = $state(false);
+	let raceModal = $state(null); // null = geschlossen, sonst { raceId }
+	let canUpload = $derived(isAthlete || isCoach);
+	let showQuickStart = $derived(!error && isDashboardEmpty({ kpis, races, workouts }));
 
 	let nextRace = $derived(getNextUpcomingRace(races));
 	let nextRaceCountdown = $derived(nextRace ? calculateRaceCountdown(nextRace.raceDate) : null);
@@ -120,6 +128,9 @@
 		</div>
 
 		<div class="d-flex flex-wrap align-items-center gap-2">
+			{#if canUpload}
+				<button type="button" class="btn btn-primary" onclick={() => (showSpontaneous = true)}>Spontane Einheit / GPX hochladen</button>
+			{/if}
 			<a href="/workouts?scope=OWN" class="btn btn-outline-secondary">Meine Einheiten</a>
 			{#if isCoach}
 				<a href="/workouts?scope=ATHLETES" class="btn btn-outline-primary">Athleten-Einheiten</a>
@@ -137,8 +148,31 @@
 		<div class="alert alert-danger" role="alert">{form.message}</div>
 	{/if}
 
+	{#if showQuickStart}
+		<section class="alert alert-info" aria-label="Schnellstart" data-testid="quick-start">
+			<div class="fw-semibold mb-1">Schnellstart – so legst du los</div>
+			<ol class="mb-0 ps-3">
+				<li><button type="button" class="btn btn-link p-0 align-baseline" onclick={() => (raceModal = { raceId: NEW_RACE_ID })}>Zielwettkampf anlegen</button></li>
+				<li>Einheit planen (<a href="/workouts?scope=OWN">Einheiten</a>) oder die <a href="/chat">KI fragen</a></li>
+				<li>GPX-Datei hochladen – das schliesst die Einheit ab</li>
+			</ol>
+		</section>
+	{/if}
+
 	<div class="card shadow-sm mb-4 border-primary">
-		<div class="card-body p-3 p-md-4">
+		<div
+			class="card-body p-3 p-md-4 race-card"
+			role="button"
+			tabindex="0"
+			aria-label="Zielwettkampf verwalten: erstellen, bearbeiten oder löschen"
+			onclick={() => (raceModal = { raceId: nextRace?.id ?? NEW_RACE_ID })}
+			onkeydown={(event) => {
+				if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+					event.preventDefault();
+					raceModal = { raceId: nextRace?.id ?? NEW_RACE_ID };
+				}
+			}}
+		>
 			<div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
 				<div class="d-flex align-items-center gap-3">
 					<div class="fs-1 text-primary" aria-hidden="true">🏁</div>
@@ -154,7 +188,7 @@
 							</div>
 						{:else}
 							<h2 class="h5 mb-0 text-muted">Kein anstehender Zielwettkampf erfasst</h2>
-							<div class="small text-muted">Plane deinen nächsten Hauptwettkampf unter Wettkämpfe.</div>
+							<div class="small text-muted">Klicke hier, um deinen nächsten Hauptwettkampf anzulegen.</div>
 						{/if}
 					</div>
 				</div>
@@ -163,13 +197,22 @@
 					{#if nextRace && nextRaceCountdown}
 						<span class="badge fs-6 px-3 py-2 {nextRaceCountdown.badgeClass}">{nextRaceCountdown.text}</span>
 					{/if}
-					<a href="/races" class="btn btn-sm btn-outline-primary">Alle Wettkämpfe</a>
+					<span class="btn btn-sm btn-outline-primary">{nextRace ? 'Wettkampf verwalten' : '+ Zielwettkampf'}</span>
 				</div>
 			</div>
 			{#if upcomingRaces.length > 0}
 				<ul class="list-inline small text-muted mb-0 mt-3 pt-2 border-top" aria-label="Weitere Wettkämpfe">
 					{#each upcomingRaces as race}
-						<li class="list-inline-item me-3">{race.raceDate} · {race.name}</li>
+						<li class="list-inline-item me-3">
+							<button
+								type="button"
+								class="btn btn-link btn-sm p-0 text-muted text-decoration-none"
+								onclick={(event) => {
+									event.stopPropagation();
+									raceModal = { raceId: race.id };
+								}}>{race.raceDate} · {race.name}</button
+							>
+						</li>
 					{/each}
 				</ul>
 			{/if}
@@ -181,7 +224,7 @@
 			<div>
 				<h2 class="h5 mb-1">{view === 'month' ? `Kalender ${monthRange.label}` : 'Geplante Einheiten der Woche'}</h2>
 				<small class="text-muted">
-					{view === 'month' ? 'Einheit anklicken, um Details zu öffnen und zu bearbeiten.' : `${data.from} bis ${data.to}`}
+					{view === 'month' ? 'Einheit anklicken: offene Einheiten öffnen direkt den GPX-Upload.' : `${data.from} bis ${data.to}`}
 				</small>
 			</div>
 			<div class="d-flex flex-wrap align-items-center gap-2">
@@ -208,7 +251,7 @@
 		</div>
 		<div class="card-body p-2 p-md-3">
 			{#if view === 'month'}
-				<MonthCalendar {monthRange} {workouts} {completedByWorkoutId} {races} onselect={(id) => (openWorkoutId = id)} />
+				<MonthCalendar {monthRange} {workouts} {completedByWorkoutId} {races} onselect={(id) => (openWorkoutId = id)} onselectrace={(id) => (raceModal = { raceId: id })} />
 			{:else}
 				<div class="row g-2 g-md-3">
 					{#each currentWeekDays as day}
@@ -267,7 +310,7 @@
 					<div class="fs-3 fw-bold">
 						{kpis.completedWorkouts} <span class="fs-6 fw-normal text-muted">/ {kpis.totalWorkouts}</span>
 					</div>
-					<div class="small text-muted mt-1">Abgeschlossen / Erfasst</div>
+					<div class="small text-muted mt-1">Absolviert / Erfasst</div>
 				</div>
 			</div>
 		</div>
@@ -275,7 +318,7 @@
 		<div class="col-sm-6 col-lg-4 col-xl-2">
 			<div class="card h-100 shadow-sm">
 				<div class="card-body">
-					<div class="text-muted small">Distanz (Ist)</div>
+					<div class="text-muted small">Distanz (erreicht / geplant)</div>
 					<div class="fs-3 fw-bold">{formatNumber(kpis.totalActualDistanceKm)} km</div>
 					<div class="small text-muted mt-1">Geplant: {formatNumber(kpis.totalPlannedDistanceKm)} km</div>
 				</div>
@@ -285,7 +328,7 @@
 		<div class="col-sm-6 col-lg-4 col-xl-2">
 			<div class="card h-100 shadow-sm">
 				<div class="card-body">
-					<div class="text-muted small">Dauer (Ist)</div>
+					<div class="text-muted small">Dauer (erreicht / geplant)</div>
 					<div class="fs-3 fw-bold">{formatNumber(kpis.totalActualDurationMinutes, 0)} min</div>
 					<div class="small text-muted mt-1">Geplant: {formatNumber(kpis.totalPlannedDurationMinutes, 0)} min</div>
 				</div>
@@ -385,9 +428,9 @@
 						<tr>
 							<th>Sportart</th>
 							<th>Workouts</th>
-							<th>Distanz Ist</th>
-							<th>Distanz Geplant</th>
-							<th>Dauer Ist</th>
+							<th>Distanz erreicht</th>
+							<th>Distanz geplant</th>
+							<th>Dauer erreicht</th>
 							<th>Höhenmeter</th>
 						</tr>
 					</thead>
@@ -416,6 +459,14 @@
 	</div>
 </div>
 
+{#if showSpontaneous}
+	<SpontaneousGpxModal onclose={() => (showSpontaneous = false)} />
+{/if}
+
+{#if raceModal}
+	<RaceModal {races} {athletes} {isCoach} initialRaceId={raceModal.raceId} onclose={() => (raceModal = null)} />
+{/if}
+
 {#if openWorkout}
 	<WorkoutModal
 		workout={openWorkout}
@@ -430,6 +481,14 @@
 {/if}
 
 <style>
+	.race-card {
+		cursor: pointer;
+	}
+	.race-card:hover,
+	.race-card:focus-visible {
+		background: #f0f9ff;
+		outline: none;
+	}
 	.week-entry {
 		width: 100%;
 		cursor: pointer;

@@ -17,7 +17,7 @@ export const actions = {
       });
     }
     
-    // After a successful login POST, redirect to the home page with a GET request
-    redirect(303, '/');
+    // After a successful login POST, go straight to the dashboard (no separate welcome page)
+    redirect(303, '/dashboard');
   }
 };

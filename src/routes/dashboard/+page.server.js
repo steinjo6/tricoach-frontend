@@ -3,6 +3,7 @@ import { loadCompletedByWorkoutId, loadComparisons } from '#lib/server/workout-l
 import { getMonthRange } from '#lib/calendar.js';
 import { getWeekDateRange } from '#lib/ui-helpers.js';
 import { actions as workoutActions } from '../workouts/+page.server.js';
+import { actions as raceActions } from '#lib/server/race-actions.js';
 
 const EMPTY_KPIS = {
 	totalWorkouts: 0,
@@ -20,8 +21,8 @@ const EMPTY_KPIS = {
 
 const EMPTY_WEEKLY_STATS = [];
 
-// Kalender-Modal: dieselben Mutationen wie unter /workouts (inkl. Rollen- und Scope-Prüfung dort)
-export const actions = workoutActions;
+// Kalender- und Wettkampf-Modal: dieselben Mutationen wie unter /workouts bzw. für Wettkämpfe (inkl. Rollen- und Scope-Prüfung dort)
+export const actions = { ...workoutActions, ...raceActions };
 
 export async function load({ url, fetch, cookies, locals }) {
 	const view = url.searchParams.get('view') === 'month' ? 'month' : 'week';

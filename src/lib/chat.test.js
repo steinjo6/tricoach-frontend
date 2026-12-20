@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
 	autoRetryDelayMs,
 	buildDiagnostics,
+	buildWorkoutPayload,
+	createWorkoutFromDraft,
 	extractDraft,
 	isAutoRetryable,
 	manualRetryDelayMs,
@@ -136,23 +138,97 @@ describe('chat action chips', () => {
 		assert.equal(actions[0].href, '/proposals?id=0123456789abcdef01234567');
 	});
 
-	test('opens a prefilled workout draft for training plan answers', () => {
-		const reply = '## Lockerer Dauerlauf\nLaufe 8,5 km in 50 Minuten im GA1-Bereich als Teil deines Trainingsplans.';
+	test('offers to create the workout directly with the complete description', () => {
+		const reply = '## Lockerer Dauerlauf\nLaufe 8,5 km in 50 Minuten im GA1-Bereich als Teil deines Trainingsplans.\n- 10 min Einlaufen\n- 30 min GA1\n- 10 min Auslaufen';
 		const draft = extractDraft(reply);
 		assert.equal(draft.sportType, 'RUN');
 		assert.equal(draft.distanceKm, 8.5);
 		assert.equal(draft.durationMinutes, 50);
 		assert.equal(draft.title, 'Lockerer Dauerlauf');
+		assert.equal(draft.description, reply);
 
-		const chip = suggestChatActions(reply).find((action) => action.id === 'open-draft');
-		assert.match(chip.href, /^\/workouts\?/);
-		assert.match(chip.href, /draftTitle=Lockerer\+Dauerlauf/);
+		const actions = suggestChatActions(reply);
+		const chip = actions.find((action) => action.id === 'create-workout');
+		assert.equal(chip.label, 'Einheit direkt erstellen');
+		assert.equal(chip.href, undefined);
+		assert.equal(chip.draft.description, reply);
+		assert.equal(actions.some((action) => action.id === 'open-draft' || /Entwurf in Einheiten öffnen/.test(action.label)), false);
 	});
-
+	test('offers direct creation for a titled workout prescription with distance and duration', () => {
+		const reply = '### Intervalllauf\nLaufe 9 km in 55 Minuten. Einlaufen, Intervalle und Auslaufen.';
+		const action = suggestChatActions(reply).find((item) => item.id === 'create-workout');
+		assert.equal(action?.label, 'Einheit direkt erstellen');
+		assert.equal(action?.draft.description, reply);
+	});
 	test('offers nothing for empty replies and a follow-up prompt for fatigue hints', () => {
 		assert.deepEqual(suggestChatActions('  '), []);
 		const chips = suggestChatActions('Bei starker Ermüdung empfehle ich eine Anpassung.');
 		assert.equal(chips[0].id, 'ask-adaptation');
 		assert.ok(chips[0].prompt);
+	});
+
+	test('keeps the full reply as description up to the length limit', () => {
+		const long = `## Plan\n${'Lauf '.repeat(5000)}`;
+		assert.equal(extractDraft(long).description.length, 10_000);
+	});
+});
+
+describe('direct workout creation from a chat draft', () => {
+	const draft = { title: 'Lockerer Lauf', sportType: 'RUN', durationMinutes: 50, distanceKm: 8.5, description: 'Komplette Antwort' };
+
+	test('builds the payload with the full description and fills gaps transparently', () => {
+		const full = buildWorkoutPayload(draft, '2026-06-19');
+		assert.deepEqual(full.payload, {
+			title: 'Lockerer Lauf',
+			description: 'Komplette Antwort',
+			sportType: 'RUN',
+			durationMinutes: 50,
+			distanceKm: 8.5,
+			scheduledDate: '2026-06-19'
+		});
+		assert.deepEqual(full.assumed, []);
+
+		const sparse = buildWorkoutPayload({ title: 'Plan', sportType: 'bike', durationMinutes: '', distanceKm: '' }, '2026-06-19');
+		assert.equal(sparse.payload.durationMinutes, 60);
+		assert.equal(sparse.payload.distanceKm, 0);
+		assert.equal(sparse.payload.sportType, 'BIKE');
+		assert.deepEqual(sparse.assumed, ['Dauer 60 min', 'Distanz 0 km']);
+	});
+
+	test('rejects drafts without title or valid sport before calling the backend', async () => {
+		assert.match(buildWorkoutPayload({ title: ' ', sportType: 'RUN' }).error, /Titel/);
+		assert.match(buildWorkoutPayload({ title: 'x', sportType: 'YOGA' }).error, /Sportart/);
+		const result = await createWorkoutFromDraft({ title: '', sportType: 'RUN' }, { request: { fetchImpl: async () => assert.fail('no request expected') } });
+		assert.equal(result.ok, false);
+	});
+
+	test('posts the draft to the create endpoint and returns the created workout', async () => {
+		let sent;
+		const result = await createWorkoutFromDraft(draft, {
+			today: '2026-06-19',
+			request: {
+				fetchImpl: async (url, init) => {
+					sent = { url, init };
+					return Response.json({ id: 'w1', description: 'Komplette Antwort' }, { status: 201 });
+				}
+			}
+		});
+		assert.equal(sent.url, '/workouts/create');
+		assert.equal(sent.init.method, 'POST');
+		assert.equal(JSON.parse(sent.init.body).description, 'Komplette Antwort');
+		assert.equal(result.ok, true);
+		assert.equal(result.workout.id, 'w1');
+	});
+
+	test('reports server errors and expired sessions', async () => {
+		const failing = await createWorkoutFromDraft(draft, {
+			request: { fetchImpl: async () => Response.json({ message: 'Dauer ungültig' }, { status: 400 }) }
+		});
+		assert.deepEqual({ ok: failing.ok, message: failing.message, unauthorized: failing.unauthorized }, { ok: false, message: 'Dauer ungültig', unauthorized: false });
+
+		const expired = await createWorkoutFromDraft(draft, {
+			request: { fetchImpl: async () => Response.json({}, { status: 401 }) }
+		});
+		assert.equal(expired.unauthorized, true);
 	});
 });

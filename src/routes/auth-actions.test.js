@@ -19,7 +19,7 @@ describe('auth routes server actions test suite', () => {
 	};
 
 	describe('login action', () => {
-		test('redirects to / on successful login', async () => {
+		test('redirects to /dashboard on successful login', async () => {
 			const cookies = createMockCookies();
 			const origLogin = auth.login;
 			auth.login = mock.fn(async () => ({ success: true }));
@@ -40,7 +40,7 @@ describe('auth routes server actions test suite', () => {
 					},
 					(err) => {
 						assert.equal(err.status, 303);
-						assert.equal(err.location, '/');
+						assert.equal(err.location, '/dashboard');
 						return true;
 					}
 				);

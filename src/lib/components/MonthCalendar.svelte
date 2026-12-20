@@ -2,7 +2,7 @@
 	import { WEEKDAY_SHORT, buildMonthGrid } from '#lib/calendar.js';
 	import { sportMeta } from '#lib/workout-view.js';
 
-	let { monthRange, workouts = [], completedByWorkoutId = {}, races = [], onselect } = $props();
+	let { monthRange, workouts = [], completedByWorkoutId = {}, races = [], onselect, onselectrace = () => {} } = $props();
 
 	let weeks = $derived(
 		buildMonthGrid({ month: monthRange.month, workouts, completedByWorkoutId, races })
@@ -37,9 +37,9 @@
 					<div class="entries">
 						{#each day.entries as entry (entry.kind + entry.id)}
 							{#if entry.kind === 'race'}
-								<a class="chip chip-race" href="/races" title={chipTitle(entry)}>
+								<button type="button" class="chip chip-race" title={chipTitle(entry)} aria-label={chipTitle(entry)} onclick={() => onselectrace(entry.id)}>
 									<span aria-hidden="true">🏁</span><span class="chip-text">{entry.title}</span>
-								</a>
+								</button>
 							{:else}
 								{@const sport = sportMeta(entry.sportType)}
 								<button
@@ -136,6 +136,7 @@
 		text-align: left;
 		text-decoration: none;
 		cursor: pointer;
+		border: 0;
 		color: #0f172a;
 	}
 	.chip-text {

@@ -1,5 +1,5 @@
-import { env as publicEnv } from '$env/dynamic/public';
-import { env as privateEnv } from '$env/dynamic/private';
+import { PUBLIC_API_BASE_URL } from '$app/env/public';
+import { API_BASE_URL } from '$app/env/private';
 
 /**
  * Standard-Backend-URL für die TriCoach-Plattform (Azure App Service).
@@ -19,8 +19,8 @@ export function getBackendUrl(customEnv) {
 	const candidate =
 		customEnv?.API_BASE_URL ||
 		customEnv?.PUBLIC_API_BASE_URL ||
-		privateEnv?.API_BASE_URL ||
-		publicEnv?.PUBLIC_API_BASE_URL ||
+		API_BASE_URL ||
+		PUBLIC_API_BASE_URL ||
 		DEFAULT_BACKEND_URL;
 
 	return String(candidate).replace(/\/+$/, '');

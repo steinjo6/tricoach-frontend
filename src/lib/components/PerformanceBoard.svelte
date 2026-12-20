@@ -1,5 +1,5 @@
 <script>
-	import { describeForm, toPolyline } from '#lib/performance.js';
+	import { describeForm, describeTrendStatus, toPolyline } from '#lib/performance.js';
 
 	let { performance } = $props();
 
@@ -26,6 +26,7 @@
 	);
 
 	let trend = $derived(performance?.trend ?? { points: [], hasHeartRate: false, heartRatePoints: [] });
+	let trendStatus = $derived(describeTrendStatus(trend));
 	let hrLine = $derived.by(() => {
 		const values = trend.heartRatePoints.map((p) => p.averageHeartRate);
 		if (values.length === 0) return '';
@@ -48,7 +49,12 @@
 		{:else if !hasData}
 			<div class="text-center text-muted py-3">
 				<p class="mb-1 fw-semibold text-body">Noch keine Daten für CTL, ATL und TSB</p>
-				<p class="small mb-0">Sobald abgeschlossene Einheiten mit Ist-Dauer und RPE oder GPX-Puls vorliegen, erscheint hier der Belastungsverlauf.</p>
+				<p class="small mb-0">Sobald abgeschlossene Einheiten mit absolvierter Dauer und RPE oder GPX-Puls vorliegen, erscheint hier der Belastungsverlauf.</p>
+			</div>
+			<h3 class="h6 mt-3">Puls- / Intensitäts-Trend</h3>
+			<div class="alert alert-info mb-0 py-2 small" role="note" data-testid="trend-empty">
+				<strong>{trendStatus.message}</strong>
+				<div class="mt-1">Bis dahin wird die Belastung aus RPE (Anstrengung 1–10) und Dauer geschätzt.</div>
 			</div>
 		{:else}
 			<div class="row g-3 mb-3">
@@ -80,7 +86,7 @@
 			</div>
 
 			<h3 class="h6">Puls- / Intensitäts-Trend</h3>
-			{#if trend.hasHeartRate}
+			{#if trendStatus.state === 'ok'}
 				<svg viewBox="0 0 {WIDTH} 90" class="w-100 performance-chart" role="img" aria-label="Durchschnittspuls der letzten Einheiten">
 					<polyline points={hrLine} fill="none" stroke="#dc2626" stroke-width="2.5" stroke-linejoin="round" />
 				</svg>
@@ -88,8 +94,9 @@
 					Ø Puls pro Einheit: {trend.heartRatePoints.map((p) => `${Math.round(p.averageHeartRate)} bpm`).join(' → ')}
 				</div>
 			{:else}
-				<div class="alert alert-info mb-0 py-2 small" role="note">
-					In den GPX-Dateien wurde kein Puls erkannt. Die Belastung wird daher ehrlich aus RPE (Anstrengung 1–10) und Dauer geschätzt; ein Pulsverlauf ist nicht verfügbar.
+				<div class="alert alert-info mb-0 py-2 small" role="note" data-testid="trend-empty">
+					<strong>{trendStatus.message}</strong>
+					<div class="mt-1">Bis dahin wird die Belastung aus RPE (Anstrengung 1–10) und Dauer geschätzt.</div>
 				</div>
 			{/if}
 		{/if}

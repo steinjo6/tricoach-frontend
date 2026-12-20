@@ -1,23 +1,24 @@
 <script>
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import favicon from "#lib/assets/favicon.svg";
   import BrandLogo from "#lib/components/BrandLogo.svelte";
   import Avatar from "#lib/components/Avatar.svelte";
   import { avatarState, loadAvatarImage } from "#lib/avatar-state.svelte.js";
+  import { installSessionGuard, LOGIN_EXPIRED_URL } from "#lib/http-client.js";
   import { getDisplayName } from "#lib/user.js";
   import "./styles.css";
 
   let { data, children } = $props();
   let { user, isAuthenticated, isCoach, avatarEmoji, isDemo } = $derived(data);
   let demoDismissed = $state(false);
-  let displayName = $derived(getDisplayName(user));
+  let displayName = $derived(data.preferences?.displayName?.trim() || getDisplayName(user));
   let pathname = $derived(page.url.pathname);
 
   const links = [
     { href: "/dashboard", label: "Dashboard" },
     { href: "/workouts", label: "Einheiten" },
-    { href: "/races", label: "Wettkämpfe" },
     { href: "/chat", label: "KI-Chat" },
     { href: "/athletes", label: "Meine Athleten", coachOnly: true },
     { href: "/coaching", label: "Coaching" }
@@ -28,7 +29,10 @@
   }
 
   onMount(() => {
-    if (isAuthenticated) loadAvatarImage(user?.email);
+    if (!isAuthenticated) return;
+    loadAvatarImage(user?.email);
+    // Abgelaufene Sitzung (401 vom Backend) führt sofort zum Re-Login, statt dass die Oberfläche hängen bleibt
+    return installSessionGuard(window, () => goto(LOGIN_EXPIRED_URL));
   });
 </script>
 
@@ -71,10 +75,10 @@
             href="/account"
             class="d-inline-flex align-items-center gap-2 text-decoration-none account-link"
             aria-label="Konto: {displayName}"
-            title="Konto"
+            title="Profil und Einstellungen"
           >
             <Avatar {user} emoji={avatarEmoji} image={avatarState.image} size={34} />
-            <span class="d-none d-xl-inline text-body text-truncate" style="max-width: 180px;">{displayName}</span>
+            <span class="text-body text-truncate account-name" style="max-width: 180px;" data-testid="account-name">{displayName}</span>
           </a>
           <form method="POST" action="/logout" class="m-0">
             <button type="submit" class="btn btn-outline-primary btn-sm">Abmelden</button>
