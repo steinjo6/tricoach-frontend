@@ -1,69 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { extractApiErrorMessage, getApiBaseUrl } from '#lib/server/api.js';
 
-export async function load({ url, fetch, cookies, locals }) {
-	const token = cookies.get('jwt_token');
-	const currentPage = Math.max(1, parseInt(url.searchParams.get('pageNumber') || '1', 10) || 1);
-	const pageSize = Math.max(1, parseInt(url.searchParams.get('pageSize') || '6', 10) || 6);
-	const athleteFilter = locals.isCoach ? url.searchParams.get('athleteId')?.trim() || '' : '';
-
-	const baseUrl = getApiBaseUrl();
-	const params = new URLSearchParams({
-		pageNumber: String(currentPage),
-		pageSize: String(pageSize)
-	});
-	if (athleteFilter) {
-		params.set('athleteId', athleteFilter);
-	}
-
-	let races = [];
-	let nrOfPages = 0;
-	let totalElements = 0;
-	let loadError = null;
-	let athletes = [];
-
-	try {
-		const racePromise = fetch(`${baseUrl}/api/race?${params.toString()}`, {
-			headers: { Authorization: `Bearer ${token}` }
-		});
-
-		const athletesPromise = locals.isCoach
-			? fetch(`${baseUrl}/api/athlete?pageNumber=1&pageSize=100`, {
-					headers: { Authorization: `Bearer ${token}` }
-				})
-			: Promise.resolve(null);
-
-		const [raceRes, athletesRes] = await Promise.all([racePromise, athletesPromise]);
-
-		if (raceRes.ok) {
-			const data = await raceRes.json();
-			races = data.content || [];
-			nrOfPages = data.totalPages || 0;
-			totalElements = data.totalElements ?? races.length;
-		} else {
-			loadError = await extractApiErrorMessage(raceRes, 'Zielwettkämpfe konnten nicht geladen werden');
-		}
-
-		if (athletesRes && athletesRes.ok) {
-			const athleteData = await athletesRes.json();
-			athletes = athleteData.content || [];
-		}
-	} catch (error) {
-		console.error('[DEBUG] Fetch-Fehler Races:', error);
-		loadError = 'Backend nicht erreichbar.';
-	}
-
-	return {
-		races,
-		athletes,
-		nrOfPages,
-		totalElements,
-		currentPage,
-		athleteFilter,
-		loadError
-	};
-}
-
+/** Wettkampf-Mutationen; werden vom Dashboard-Modal per Form-Action (?/createRace usw.) aufgerufen. */
 export const actions = {
 	createRace: async ({ request, fetch, cookies, locals }) => {
 		if (!locals.isAuthenticated) {

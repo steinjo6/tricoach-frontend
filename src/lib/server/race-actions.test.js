@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { actions, load } from './+page.server.js';
+import { actions } from './race-actions.js';
 
 const cookies = { get: () => 'session-token' };
 const raceFields = new Map([
@@ -10,30 +10,7 @@ const raceFields = new Map([
 	['athleteId', 'athlete-1']
 ]);
 
-describe('races page server risk checks', () => {
-	test('limits athlete race queries to the signed-in user, not a supplied athleteId', async () => {
-		let raceUrl = '';
-		let athleteRequestCount = 0;
-		const result = await load({
-			url: new URL('http://localhost/races?athleteId=other-athlete'),
-			fetch: async (url, options) => {
-				assert.equal(options.headers.Authorization, 'Bearer session-token');
-				if (String(url).includes('/api/race?')) {
-					raceUrl = String(url);
-					return Response.json({ content: [] });
-				}
-				athleteRequestCount += 1;
-				return Response.json({ content: [] });
-			},
-			cookies,
-			locals: { isCoach: false }
-		});
-
-		assert.doesNotMatch(raceUrl, /athleteId/);
-		assert.equal(athleteRequestCount, 0);
-		assert.equal(result.athleteFilter, '');
-	});
-
+describe('race actions risk checks', () => {
 	test('requires coach athlete assignment and forwards ownership errors from backend', async (t) => {
 		const missingAssignment = await actions.createRace({
 			request: { formData: async () => new Map([...raceFields].filter(([key]) => key !== 'athleteId')) },

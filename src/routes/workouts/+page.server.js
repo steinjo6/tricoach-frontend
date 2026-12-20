@@ -35,6 +35,34 @@ async function loadPerformance({ fetch, headers, baseUrl, completedByWorkoutId, 
 	}
 }
 
+/** Übernimmt den optionalen Mental Score nach einem GPX-Upload in die durchgeführte Einheit (Fehler sind nicht kritisch). */
+async function syncMentalScore({ fetch, token, workoutId, mentalScoreRaw }) {
+	if (!mentalScoreRaw || !Number.isInteger(Number(mentalScoreRaw))) return;
+	const headers = { Authorization: `Bearer ${token}` };
+	try {
+		const compRes = await fetch(`${getApiBaseUrl()}/api/completedworkout?pageNumber=1&pageSize=50`, { headers });
+		if (!compRes.ok) return;
+		const matching = ((await compRes.json()).content || []).find((c) => c.workoutId === workoutId);
+		if (!matching?.id) return;
+		await fetch(`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(matching.id)}`, {
+			method: 'PUT',
+			headers: { ...headers, 'Content-Type': 'application/json' },
+			body: JSON.stringify({ mentalScore: Number(mentalScoreRaw) })
+		});
+	} catch (error) {
+		console.warn('[WORKOUTS] Optional mentalScore sync failed:', error?.message || 'Backend unavailable.');
+	}
+}
+
+function buildGpxBody(file, fields) {
+	const body = new FormData();
+	body.append('file', file, file.name || 'track.gpx');
+	for (const [key, value] of Object.entries(fields)) {
+		if (value) body.append(key, value);
+	}
+	return body;
+}
+
 export async function load({ url, fetch, cookies, locals }) {
 	const token = cookies.get('jwt_token');
 	const requestedScope = url.searchParams.get('scope')?.toUpperCase();
@@ -124,7 +152,7 @@ export async function load({ url, fetch, cookies, locals }) {
 						return [
 							workout.id,
 							null,
-							await extractApiErrorMessage(response, 'Soll-Ist-Vergleich konnte nicht geladen werden')
+							await extractApiErrorMessage(response, 'Vergleich geplant/absolviert konnte nicht geladen werden')
 						];
 					} catch (error) {
 						console.warn('[WORKOUTS] Comparison request failed:', error?.message || 'Backend unavailable.');
@@ -241,31 +269,7 @@ export const actions = {
 			);
 
 			if (response.ok) {
-				// If mentalScore was provided, update completed workout record with mentalScore
-				if (mentalScoreRaw && Number.isInteger(Number(mentalScoreRaw))) {
-					try {
-						// Look up the newly created completed workout for this workoutId
-						const compRes = await fetch(`${getApiBaseUrl()}/api/completedworkout?pageNumber=1&pageSize=50`, {
-							headers: { Authorization: `Bearer ${token}` }
-						});
-						if (compRes.ok) {
-							const compData = await compRes.json();
-							const matching = (compData.content || []).find((c) => c.workoutId === workoutId);
-							if (matching?.id) {
-								await fetch(`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(matching.id)}`, {
-									method: 'PUT',
-									headers: {
-										'Content-Type': 'application/json',
-										Authorization: `Bearer ${token}`
-									},
-									body: JSON.stringify({ mentalScore: Number(mentalScoreRaw) })
-								});
-							}
-						}
-					} catch (e) {
-						console.warn('[DEBUG] Optional mentalScore sync error after GPX upload:', e);
-					}
-				}
+				await syncMentalScore({ fetch, token, workoutId, mentalScoreRaw });
 
 				return {
 					action: 'uploadGpx',
@@ -286,6 +290,54 @@ export const actions = {
 				success: false,
 				message: 'Backend nicht erreichbar.'
 			});
+		}
+	},
+
+	uploadSpontaneousGpx: async ({ request, fetch, cookies, locals }) => {
+		const failure = (status, message) => fail(status, { action: 'uploadSpontaneousGpx', success: false, message });
+		if (!locals.isAuthenticated) return failure(401, 'Nicht autorisiert (401). Bitte erneut einloggen.');
+		if (!locals.isAthlete && !locals.isCoach) return failure(403, 'Keine Berechtigung zum Hochladen eigener Einheiten.');
+
+		const token = cookies.get('jwt_token');
+		const formData = await request.formData();
+		const file = formData.get('file');
+		const sportType = formData.get('sportType')?.toString().trim().toUpperCase() || '';
+
+		if (sportType && !['SWIM', 'BIKE', 'RUN'].includes(sportType)) return failure(400, 'Bitte eine Sportart wählen.');
+		const fileProblem = validateGpxFile(file);
+		if (fileProblem) return failure(fileProblem.includes('zu gross') ? 413 : 400, fileProblem);
+
+		let xml = '';
+		try {
+			xml = await file.text();
+		} catch {
+			return failure(400, 'Die GPX-Datei konnte nicht gelesen werden.');
+		}
+		const xmlProblem = checkGpxXml(xml);
+		if (xmlProblem) return failure(400, xmlProblem);
+
+		try {
+			const backendFormData = new FormData();
+			backendFormData.append('file', file, file.name || 'track.gpx');
+			if (sportType) backendFormData.append('sportType', sportType);
+			const response = await fetch(`${getApiBaseUrl()}/api/workout/me/gpx`, {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${token}` },
+				body: backendFormData
+			});
+			if (!response.ok) {
+				return failure(response.status, await extractApiErrorMessage(response, 'GPX-Upload fehlgeschlagen'));
+			}
+			const completed = await response.json();
+			return {
+				action: 'uploadSpontaneousGpx',
+				success: true,
+				workoutId: completed?.workoutId ?? completed?.id ?? null,
+				message: 'Spontane Einheit gespeichert und GPX ausgewertet.'
+			};
+		} catch (error) {
+			console.error('[WORKOUTS] Spontaneous GPX upload failed:', error?.message || 'Backend unavailable.');
+			return failure(500, 'Backend nicht erreichbar.');
 		}
 	},
 
@@ -596,102 +648,6 @@ export const actions = {
 			return { action: 'assignToMe', success: true, message: 'Einheit zugewiesen.' };
 		} catch (error) {
 			return fail(500, { action: 'assignToMe', success: false, message: 'Backend nicht erreichbar.' });
-		}
-	},
-
-	completeMyWorkout: async ({ request, fetch, cookies, locals }) => {
-		if (!locals.isAuthenticated) {
-			return fail(401, { action: 'completeMyWorkout', success: false, message: 'Nicht eingeloggt.' });
-		}
-
-		const token = cookies.get('jwt_token');
-		const formData = await request.formData();
-
-		const workoutId = formData.get('workoutId')?.toString();
-		const rpe = Number(formData.get('rpe'));
-		const painLevel = Number(formData.get('painLevel'));
-		const mentalScoreRaw = formData.get('mentalScore')?.toString().trim();
-		const feedbackComment = formData.get('feedbackComment')?.toString().trim() || null;
-
-		if (!workoutId || !Number.isInteger(rpe) || rpe < 1 || rpe > 10) {
-			return fail(400, {
-				action: 'completeMyWorkout',
-				success: false,
-				message: 'RPE ist ein Pflichtfeld und muss zwischen 1 und 10 liegen.'
-			});
-		}
-
-		if (!Number.isInteger(painLevel) || painLevel < 0 || painLevel > 10) {
-			return fail(400, {
-				action: 'completeMyWorkout',
-				success: false,
-				message: 'Pain Level ist ein Pflichtfeld und muss zwischen 0 und 10 liegen.'
-			});
-		}
-
-		if (mentalScoreRaw && (!Number.isInteger(Number(mentalScoreRaw)) || Number(mentalScoreRaw) < 1 || Number(mentalScoreRaw) > 5)) {
-			return fail(400, {
-				action: 'completeMyWorkout',
-				success: false,
-				message: 'Mental Score muss zwischen 1 und 5 liegen.'
-			});
-		}
-
-		try {
-			const response = await fetch(`${getApiBaseUrl()}/api/service/me/completeworkout`, {
-				method: 'PUT',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${token}`
-				},
-				body: JSON.stringify({
-					workoutId,
-					rpe,
-					painLevel,
-					feedbackComment
-				})
-			});
-
-			if (!response.ok) {
-				return fail(response.status, {
-					action: 'completeMyWorkout',
-					success: false,
-					message: await extractApiErrorMessage(response, 'Abschliessen fehlgeschlagen')
-				});
-			}
-
-			// If mentalScore provided, persist it to completedworkout
-			if (mentalScoreRaw && Number.isInteger(Number(mentalScoreRaw))) {
-				try {
-					const compRes = await fetch(`${getApiBaseUrl()}/api/completedworkout?pageNumber=1&pageSize=50`, {
-						headers: { Authorization: `Bearer ${token}` }
-					});
-					if (compRes.ok) {
-						const compData = await compRes.json();
-						const matching = (compData.content || []).find((c) => c.workoutId === workoutId);
-						if (matching?.id) {
-							await fetch(`${getApiBaseUrl()}/api/completedworkout/${encodeURIComponent(matching.id)}`, {
-								method: 'PUT',
-								headers: {
-									'Content-Type': 'application/json',
-									Authorization: `Bearer ${token}`
-								},
-								body: JSON.stringify({ mentalScore: Number(mentalScoreRaw) })
-							});
-						}
-					}
-				} catch (e) {
-					console.warn('[DEBUG] Optional mentalScore update error:', e);
-				}
-			}
-
-			return {
-				action: 'completeMyWorkout',
-				success: true,
-				message: 'Einheit abgeschlossen und Feedback gespeichert.'
-			};
-		} catch (error) {
-			return fail(500, { action: 'completeMyWorkout', success: false, message: 'Backend nicht erreichbar.' });
 		}
 	},
 

@@ -14,7 +14,7 @@ export async function loadCompletedByWorkoutId({ fetch, headers, baseUrl = getAp
 	}
 }
 
-/** Soll-Ist-Vergleiche für alle Einheiten mit ausgewertetem GPX; Fehler werden pro Einheit gemeldet. */
+/** Vergleiche geplant/absolviert für alle Einheiten mit ausgewertetem GPX; Fehler werden pro Einheit gemeldet. */
 export async function loadComparisons({ fetch, headers, workouts, baseUrl = getApiBaseUrl() }) {
 	const comparisonByWorkoutId = {};
 	const comparisonErrorsByWorkoutId = {};
@@ -25,7 +25,7 @@ export async function loadComparisons({ fetch, headers, workouts, baseUrl = getA
 				try {
 					const response = await fetch(`${baseUrl}/api/workout/${encodeURIComponent(workout.id)}/comparison`, { headers });
 					if (response.ok) return [workout.id, await response.json(), null];
-					return [workout.id, null, await extractApiErrorMessage(response, 'Soll-Ist-Vergleich konnte nicht geladen werden')];
+					return [workout.id, null, await extractApiErrorMessage(response, 'Vergleich geplant/absolviert konnte nicht geladen werden')];
 				} catch (error) {
 					console.warn('[WORKOUTS] Comparison request failed:', error?.message || 'Backend unavailable.');
 					return [workout.id, null, 'Vergleich aktuell nicht verfügbar. Bitte erneut laden.'];

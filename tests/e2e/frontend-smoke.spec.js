@@ -72,6 +72,28 @@ test('signup server validation names the missing first and last name fields', as
 	await expect(page.locator('#email')).toHaveValue('new@example.test');
 });
 
+test('legacy welcome route sends authenticated users to the dashboard', async ({ page }) => {
+	await signInAs(page, 'ATHLETE');
+	await page.goto('/welcome', { waitUntil: 'commit' });
+	await expect(page).toHaveURL(/\/dashboard(?:\?.*)?$/);
+	await expect(page.getByRole('heading', { name: 'Trainings-Dashboard' })).toBeVisible();
+});
+
+test('dashboard opens race management in a modal and the old races route redirects', async ({ page }) => {
+	await signInAs(page, 'ATHLETE');
+	await page.goto('/dashboard');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('link', { name: 'Wettkämpfe' })).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'Zielwettkampf verwalten: erstellen, bearbeiten oder löschen' }).click();
+	await expect(page.getByRole('dialog')).toContainText('Neuen Zielwettkampf anlegen');
+	await expect(page.getByLabel('Name')).toBeVisible();
+	await page.keyboard.press('Escape');
+
+	await page.goto('/races');
+	await expect(page).toHaveURL(/\/dashboard$/);
+});
+
 test('coach dashboard pages through weeks and identifies the athlete on scheduled workouts', async ({ page }) => {
 	await signInAs(page, 'COACH');
 	await page.goto('/dashboard');
@@ -110,11 +132,11 @@ test('month calendar opens a planned workout in the modal and rejects broken or 
 	await expect(dialog).toContainText('Geplanter Dauerlauf');
 	await expect(dialog).toContainText('GPX ausstehend');
 
-	await page.locator('#gpxFile').setInputFiles({ name: 'broken.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from('<gpx><trk></gpx>') });
+	await page.locator('#workoutGpxFile').setInputFiles({ name: 'broken.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from('<gpx><trk></gpx>') });
 	await expect(dialog.getByRole('alert')).toContainText('fehlerhaftes XML');
 	await expect(page.getByRole('button', { name: /GPX analysieren/ })).toBeDisabled();
 
-	await page.locator('#gpxFile').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('png') });
+	await page.locator('#workoutGpxFile').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('png') });
 	await expect(dialog.getByRole('alert')).toContainText('Falsche Datei');
 
 	await page.keyboard.press('Escape');
@@ -132,15 +154,58 @@ test('completed workout can be removed from the calendar modal after confirmatio
 	await expect(dialog).toContainText('Mit GPX abgeschlossen');
 	await expect(dialog).toContainText('10.4 km');
 
-	await dialog.getByRole('button', { name: 'Ist löschen' }).click();
+	await dialog.getByRole('button', { name: 'Absolviert-Daten löschen' }).click();
 	await expect(dialog).toContainText('wirklich gelöscht werden');
 	await dialog.getByRole('button', { name: 'Abbrechen' }).click();
 	await expect(dialog).not.toContainText('wirklich gelöscht werden');
 
-	await dialog.getByRole('button', { name: 'Ist löschen' }).click();
-	await dialog.getByRole('button', { name: 'Ist löschen' }).click();
+	await dialog.getByRole('button', { name: 'Absolviert-Daten löschen' }).click();
+	await dialog.getByRole('button', { name: 'Absolviert-Daten löschen' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Durchgeführte Einheit gelöscht' })).toBeVisible();
 	await expect(page.getByRole('button', { name: /Geplanter Dauerlauf \(geplant\)/ })).toBeVisible();
+});
+
+test('workouts show only the next unit until the history toggle is opened', async ({ page }) => {
+	await signInAs(page, 'ATHLETE');
+	await page.goto('/workouts?scope=OWN');
+	await page.waitForLoadState('networkidle');
+
+	await expect(page.locator('.workout-card')).toHaveCount(1);
+	await page.getByRole('button', { name: 'Alle Einheiten anzeigen (2)' }).click();
+	await expect(page.locator('.workout-card')).toHaveCount(2);
+	await expect(page.getByText('Absolvierter Grundlagenlauf')).toBeVisible();
+	await page.getByRole('button', { name: 'Nur nächste Einheit anzeigen' }).click();
+	await expect(page.locator('.workout-card')).toHaveCount(1);
+});
+
+test('spontaneous GPX upload posts directly to the dedicated backend endpoint', async ({ page }) => {
+	await signInAs(page, 'ATHLETE');
+	await page.goto('/dashboard');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Spontane Einheit / GPX hochladen' }).click();
+
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByLabel(/Sportart/)).toBeVisible();
+	await expect(dialog.getByLabel('Titel (optional)')).toHaveCount(0);
+	await page.locator('#spontFile').setInputFiles({
+		name: 'spontaneous.gpx',
+		mimeType: 'application/gpx+xml',
+		buffer: Buffer.from('<gpx version="1.1"></gpx>')
+	});
+	await dialog.getByRole('button', { name: /GPX hochladen & Einheit anlegen/ }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Spontane Einheit gespeichert und GPX ausgewertet.' })).toBeVisible();
+
+	const apiLogs = await (await fetch(`${mockApiUrl}/__logs`)).json();
+	expect(apiLogs.some((entry) => entry.method === 'POST' && entry.path === '/api/workout/me/gpx')).toBe(true);
+	expect(apiLogs.some((entry) => entry.method === 'POST' && entry.path === '/api/workout/me')).toBe(false);
+
+	await page.goto('/workouts?scope=OWN');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Alle Einheiten anzeigen (3)' }).click();
+	await expect(page.locator('.workout-card').filter({ hasText: 'Spontane GPX-Einheit' })).toBeVisible();
+
+	await page.goto('/dashboard?view=month');
+	await expect(page.getByRole('button', { name: /Spontane GPX-Einheit/ })).toBeVisible();
 });
 
 test('athlete can send a coaching request to a coach and sees permission details', async ({ page }) => {
@@ -189,7 +254,8 @@ test('athlete can accept a pending coach request and then writes in the messenge
 	await expect(page.getByRole('alert').first()).toContainText('Anfrage angenommen.');
 
 	await expect(page.getByRole('heading', { name: 'Messenger' })).toBeVisible();
-	await expect(page.getByText('Lokaler Fallback')).toBeVisible();
+	await expect(page.getByTestId('messenger-online')).toContainText('Verbunden');
+	await expect(page.getByText('Lokaler Fallback')).toHaveCount(0);
 	await page.locator('#messageText').fill('Danke für die Betreuung!');
 	await page.getByRole('button', { name: 'Senden', exact: true }).click();
 	await expect(page.getByText('Danke für die Betreuung!')).toBeVisible();
@@ -222,8 +288,12 @@ test('GPX upload updates status and renders plan-versus-actual metrics', async (
 
 	await expect(page.getByText('GPX ausstehend').first()).toBeVisible();
 	await expect(page.getByText(/GPX_REQUIRED|COMPLETED_WITH_GPX|athlete@example\.test|own-workout/)).toHaveCount(0);
-	await page.getByRole('button', { name: 'GPX hochladen' }).click();
-	await expect(page.getByRole('heading', { name: 'GPX hochladen' })).toBeVisible();
+	await page.locator('.workout-card').first().getByRole('button', { name: 'GPX hochladen', exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByRole('heading', { name: 'Geplanter Dauerlauf' })).toBeVisible();
+	await expect(dialog.getByRole('tab', { name: 'GPX hochladen' })).toHaveAttribute('aria-selected', 'true');
+	await expect(dialog.locator('form')).toHaveCount(1);
+	await expect(dialog.getByRole('button', { name: /Abgeschlossen markieren/ })).toHaveCount(0);
 	await page.locator('input[type="file"][name="file"]').setInputFiles({
 		name: 'smoke-track.gpx',
 		mimeType: 'application/gpx+xml',
@@ -232,10 +302,14 @@ test('GPX upload updates status and renders plan-versus-actual metrics', async (
 	await page.getByRole('button', { name: /GPX analysieren/ }).click();
 
 	await expect(page.getByText('GPX-Datei analysiert und Einheit gespeichert.')).toBeVisible();
-	await expect(page.getByText('Mit GPX abgeschlossen').first()).toBeVisible();
-	await page.getByRole('button', { name: /Details/ }).click();
-	await expect(page.getByText('Soll-Ist-Vergleich', { exact: true })).toBeVisible();
-	await expect(page.getByText(/Ist 10\.4 km/).first()).toBeVisible();
+	await page.getByRole('button', { name: 'Alle Einheiten anzeigen (2)' }).click();
+	const completedWorkout = page.locator('.workout-card').filter({ hasText: 'Geplanter Dauerlauf' });
+	await expect(completedWorkout).toContainText('Mit GPX abgeschlossen');
+	await completedWorkout.getByRole('button', { name: 'Details' }).click();
+	const completedDialog = page.getByRole('dialog');
+	await expect(completedDialog.getByRole('table').getByText('Geplant', { exact: true })).toBeVisible();
+	await expect(completedDialog.getByRole('table').getByText('Absolviert', { exact: true })).toBeVisible();
+	await expect(completedDialog.getByRole('table').getByText('10.4 km', { exact: true })).toBeVisible();
 	await expect(page.getByText(/Δ \+0\.4 km/)).toBeVisible();
 });
 
@@ -247,13 +321,15 @@ test('performance board explains the RPE fallback when GPX has no heart rate', a
 	await expect(page.getByRole('heading', { name: 'Performance Board' })).toBeVisible();
 	await expect(page.getByText('CTL (Fitness)')).toBeVisible();
 	await expect(page.getByText('TSB (Form)', { exact: true })).toBeVisible();
-	await expect(page.getByText(/kein Puls erkannt/)).toBeVisible();
+	await expect(page.getByTestId('trend-empty')).toContainText('lade mindestens 2 GPX-Dateien mit Pulsdaten hoch');
 });
 
 test('chat displays a backend balance error with technical details and retries successfully', async ({ page }) => {
 	await signInAs(page, 'ATHLETE');
 	await page.goto('/chat');
 	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Vorschläge:', { exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Erstelle mir einen Trainingsplan|Passe meine nächste Einheit an|Gib mir eine kurze Übersicht|Welche Athleten betreue ich/ })).toHaveCount(0);
 
 	await page.locator('textarea').fill('Wie war mein Training?');
 	await page.getByRole('button', { name: /Senden/ }).click();
@@ -265,13 +341,23 @@ test('chat displays a backend balance error with technical details and retries s
 	await expect(page.getByRole('alert')).toContainText('Zeitstempel');
 
 	await page.getByRole('button', { name: 'Erneut versuchen' }).click();
-	await expect(page.getByText('Der erneute Versuch war erfolgreich.')).toBeVisible();
+	await expect(page.getByText('Intervalllauf').first()).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Einheit direkt erstellen' })).toBeVisible();
+	await expect(page.getByRole('button', { name: /Erstelle einen Trainingsplan|Schlage.*Trainingseinheit vor/ })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Einheit direkt erstellen' }).click();
+
+	await expect(page).toHaveURL(/\/workouts\?scope=OWN$/);
+	await page.getByRole('button', { name: 'Alle Einheiten anzeigen (3)' }).click();
+	const createdWorkout = page.locator('.workout-card').filter({ hasText: 'Intervalllauf' });
+	await expect(createdWorkout.getByTestId('workout-description')).toContainText('4 × 5 Minuten an der Schwelle');
+	await createdWorkout.getByRole('button', { name: 'Details' }).click();
+	await expect(page.getByRole('dialog').getByTestId('workout-description')).toContainText('10 Minuten Auslaufen');
 });
 
 test('account shows name, e-mail and role, offers an emoji avatar and rejects wrong image types', async ({ page }) => {
 	await signInAs(page, 'ATHLETE', { name: 'Alex Athlete', given_name: 'Alex', family_name: 'Athlete' });
 	await page.goto('/account');
-	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('link', { name: 'Konto: Alex Athlete' })).toHaveAttribute('href', '/account');
 
 	const core = page.locator('dl[aria-label="Kontodaten"]');
 	await expect(core.getByText('Vorname')).toBeVisible();
@@ -279,6 +365,12 @@ test('account shows name, e-mail and role, offers an emoji avatar and rejects wr
 	await expect(core.getByText('E-Mail')).toBeVisible();
 	await expect(core.getByText('Rolle')).toBeVisible();
 	await expect(core.getByText('athlete@example.test')).toHaveCount(1);
+
+	await page.locator('#displayName').fill('Alex Triathlet');
+	await page.locator('#language').selectOption('fr');
+	await page.getByRole('button', { name: 'Profil speichern' }).click();
+	await expect(page.getByRole('alert').filter({ hasText: 'Profil gespeichert.' })).toBeVisible();
+	await expect(page.getByTestId('account-name')).toHaveText('Alex Triathlet');
 
 	await page.getByLabel('Emoji 🏆').check({ force: true });
 	await page.getByRole('button', { name: 'Emoji übernehmen' }).click();

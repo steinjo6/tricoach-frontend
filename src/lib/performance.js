@@ -118,3 +118,19 @@ export function describeForm(tsb) {
 	if (tsb >= -25) return 'Ermüdet (produktive Belastung)';
 	return 'Stark ermüdet (Erholung einplanen)';
 }
+
+export const MIN_TREND_POINTS = 2;
+
+/**
+ * Zustand des Puls-/Intensitäts-Trends: Für eine Linie braucht es mindestens zwei Einheiten mit Pulsdaten.
+ * @returns {{ state: 'ok' | 'insufficient', pulseCount: number, message: string }}
+ */
+export function describeTrendStatus(trend) {
+	const pulseCount = trend?.heartRatePoints?.length ?? 0;
+	if (pulseCount >= MIN_TREND_POINTS) return { state: 'ok', pulseCount, message: '' };
+	const message =
+		pulseCount === 0
+			? 'Noch zu wenig Einheiten mit Pulsdaten – lade mindestens 2 GPX-Dateien mit Pulsdaten hoch, dann erscheint hier dein Puls-/Intensitäts-Trend.'
+			: 'Erst 1 Einheit mit Pulsdaten – lade mindestens 2 GPX-Dateien mit Pulsdaten hoch, damit ein Trend sichtbar wird.';
+	return { state: 'insufficient', pulseCount, message };
+}

@@ -7,6 +7,7 @@
     import { AVATAR_EMOJIS, validateAvatarFile } from '#lib/avatar.js';
     import { avatarState, clearAvatarImage, loadAvatarImage, saveAvatarImage } from '#lib/avatar-state.svelte.js';
     import { guardedEnhance } from '#lib/form-submit.js';
+    import { LANGUAGES } from '#lib/preferences.js';
     import { getRoleLabels, resolveNameParts } from '#lib/user.js';
 
     let { data, form } = $props();
@@ -15,6 +16,9 @@
     let avatarEmoji = $derived(data.avatarEmoji);
     let name = $derived(resolveNameParts(user));
     let roleLabels = $derived(getRoleLabels(user));
+    let preferences = $derived(data.preferences);
+    let preferencesAvailable = $derived(data.preferencesAvailable);
+    let displayNameValue = $derived(preferences?.displayName ?? '');
 
     let timeZone = $state('');
     let imageMessage = $state('');
@@ -134,15 +138,47 @@
                 </div>
             </div>
 
+            <div class="card shadow-sm mb-3" id="profil">
+                <div class="card-body p-4">
+                    <h2 class="h5">Profil &amp; Einstellungen</h2>
+                    {#if form?.message && form.action === 'savePreferences'}
+                        <div class="alert {form.success ? 'alert-success' : 'alert-danger'} py-2" role="alert">{form.message}</div>
+                    {/if}
+                    {#if !preferencesAvailable}
+                        <div class="alert alert-warning py-2 small" role="status" data-testid="preferences-unavailable">
+                            Die gespeicherten Einstellungen sind momentan nicht erreichbar. Du kannst sie später erneut öffnen.
+                        </div>
+                    {/if}
+                    <form method="POST" action={actionUrl('savePreferences', page.url.searchParams)} use:enhance={guardedEnhance(async ({ update }) => update({ reset: false }))}>
+                        <div class="row g-3">
+                            <div class="col-md-7">
+                                <label for="displayName" class="form-label">Anzeigename</label>
+                                <input id="displayName" name="displayName" class="form-control" maxlength="60" value={displayNameValue} placeholder="Wie sollen dich andere sehen?" disabled={!preferencesAvailable} />
+                                <div class="form-text">Wird oben rechts angezeigt. Leer = Name aus dem Konto.</div>
+                            </div>
+                            <div class="col-md-5">
+                                <label for="language" class="form-label">Sprache</label>
+                                <select id="language" name="language" class="form-select" disabled={!preferencesAvailable}>
+                                    {#each LANGUAGES as option}
+                                        <option value={option.value} selected={option.value === (preferences?.language ?? '')}>{option.label}</option>
+                                    {/each}
+                                </select>
+                            </div>
+                        </div>
+                        <p class="text-muted small mt-2 mb-0">Avatar bzw. Emoji wählst du im Abschnitt «Avatar» weiter unten.</p>
+                        <button type="submit" class="btn btn-primary btn-sm mt-3" disabled={!preferencesAvailable} data-loading-text="Wird gespeichert...">Profil speichern</button>
+                    </form>
+                </div>
+            </div>
+
             <div class="card shadow-sm mb-3">
                 <div class="card-body p-4">
-                    <h2 class="h5">Avatar</h2>
-                    <p class="text-muted small">
-                        Wähle ein Emoji oder lade ein Profilbild hoch. Das Backend besitzt noch keinen Profil-Endpunkt:
-                        das Emoji wird als Präferenz-Cookie gespeichert, das Profilbild nur lokal in diesem Browser.
+                    <h2 class="h5">Avatar</h2>                    <p class="text-muted small">
+                        Wähle ein Emoji oder lade ein Profilbild hoch. Das Emoji wird in deinen Einstellungen gespeichert,
+                        das Profilbild nur lokal in diesem Browser.
                     </p>
 
-                    {#if form?.message}
+                    {#if form?.message && form.action !== 'savePreferences'}
                         <div class="alert {form.success ? 'alert-success' : 'alert-danger'} py-2" role="alert">{form.message}</div>
                     {/if}
 
